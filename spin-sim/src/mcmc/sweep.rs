@@ -46,41 +46,20 @@ fn local_field<C: Coupling>(
     h
 }
 
+// Periodic neighbors along an axis, in forward/backward order.
 #[inline]
-fn cubic_interior_field<C: Coupling>(
-    spin_slice: &[i8],
-    couplings: &[C],
-    i: usize,
-    s0: usize,
-    s1: usize,
-) -> C::Field {
-    // Interior sites of a canonical 3D lattice, summed in `local_field` order.
-    let mut h = C::Field::default();
-    h = h + C::term(spin_slice[i + s0], couplings[i * 3]);
-    h = h + C::term(spin_slice[i - s0], couplings[(i - s0) * 3]);
-    h = h + C::term(spin_slice[i + s1], couplings[i * 3 + 1]);
-    h = h + C::term(spin_slice[i - s1], couplings[(i - s1) * 3 + 1]);
-    h = h + C::term(spin_slice[i + 1], couplings[i * 3 + 2]);
-    h = h + C::term(spin_slice[i - 1], couplings[(i - 1) * 3 + 2]);
-    h
-}
-
-#[inline]
-fn square_interior_field<C: Coupling>(
-    spin_slice: &[i8],
-    couplings: &[C],
-    i: usize,
-    width: usize,
-) -> C::Field {
-    // Valid only for non-boundary sites on a canonical 2D lattice, whose
-    // directions have strides `width` and 1. Backward terms use the neighboring
-    // site's coupling because couplings own forward bonds.
-    let mut h = C::Field::default();
-    h = h + C::term(spin_slice[i + width], couplings[i * 2]);
-    h = h + C::term(spin_slice[i - width], couplings[(i - width) * 2]);
-    h = h + C::term(spin_slice[i + 1], couplings[i * 2 + 1]);
-    h = h + C::term(spin_slice[i - 1], couplings[(i - 1) * 2 + 1]);
-    h
+fn adjacent(position: usize, length: usize) -> (usize, usize) {
+    let next = if position + 1 == length {
+        0
+    } else {
+        position + 1
+    };
+    let prev = if position == 0 {
+        length - 1
+    } else {
+        position - 1
+    };
+    (next, prev)
 }
 
 /// Visits every site of `K` independent systems in the same fixed order, updating
@@ -95,96 +74,66 @@ fn sweep_sites<C: Coupling, St, const K: usize>(
     spins: impl Fn(&mut St) -> &mut [i8],
     mut attempt: impl FnMut(&mut St, usize, C::Field),
 ) {
-    #[inline(always)]
-    fn visit_generic<C: Coupling, St, const K: usize>(
-        lattice: &Lattice,
-        states: &mut [St; K],
-        couplings: &[C],
-        spins: &impl Fn(&mut St) -> &mut [i8],
-        attempt: &mut impl FnMut(&mut St, usize, C::Field),
-        i: usize,
-    ) {
-        for state in states.iter_mut() {
-            let h = local_field(lattice, spins(state), couplings, i);
-            attempt(state, i, h);
+    if let Some((height, width)) = lattice.square_shape().filter(|&(h, w)| h >= 3 && w >= 3) {
+        let (bonds, _) = couplings.as_chunks::<2>();
+        for y in 0..height {
+            let (down, up) = adjacent(y, height);
+            let row = y * width;
+            for x in 0..width {
+                let (right, left) = adjacent(x, width);
+                let i = row + x;
+                // Same order as local_field. Backward bonds belong to the previous site.
+                for state in states.iter_mut() {
+                    let s = spins(state);
+                    let mut h = C::Field::default();
+                    h = h + C::term(s[down * width + x], bonds[i][0]);
+                    h = h + C::term(s[up * width + x], bonds[up * width + x][0]);
+                    h = h + C::term(s[row + right], bonds[i][1]);
+                    h = h + C::term(s[row + left], bonds[row + left][1]);
+                    attempt(state, i, h);
+                }
+            }
         }
+        return;
     }
     if let Some([l0, l1, l2]) = lattice
         .cubic_shape()
         .filter(|shape| shape.iter().all(|&l| l >= 3))
     {
-        let (s0, s1) = (l1 * l2, l2);
+        let (bonds, _) = couplings.as_chunks::<3>();
         for x in 0..l0 {
+            let (xf, xb) = adjacent(x, l0);
             for y in 0..l1 {
+                let (yf, yb) = adjacent(y, l1);
                 let row = (x * l1 + y) * l2;
-                // TODO(perf, unmeasured): rows on an x or y face use the neighbor table
-                // (58% of sites at L = 8, 33% at L = 16). Their x and y neighbors are
-                // whole rows, so four wrapped row bases in place of `i ± s0`, `i ± s1`
-                // would give every row the stride path with the same term order, leaving
-                // only the two z-end sites generic. Bench at large L before adopting.
-                if x == 0 || x == l0 - 1 || y == 0 || y == l1 - 1 {
-                    for i in row..row + l2 {
-                        visit_generic(lattice, states, couplings, &spins, &mut attempt, i);
-                    }
-                    continue;
-                }
-                visit_generic(lattice, states, couplings, &spins, &mut attempt, row);
-                for i in row + 1..row + l2 - 1 {
+                let xf_row = (xf * l1 + y) * l2;
+                let xb_row = (xb * l1 + y) * l2;
+                let yf_row = (x * l1 + yf) * l2;
+                let yb_row = (x * l1 + yb) * l2;
+                for z in 0..l2 {
+                    let (zf, zb) = adjacent(z, l2);
+                    let i = row + z;
                     for state in states.iter_mut() {
-                        let h = cubic_interior_field(spins(state), couplings, i, s0, s1);
+                        let s = spins(state);
+                        let mut h = C::Field::default();
+                        h = h + C::term(s[xf_row + z], bonds[i][0]);
+                        h = h + C::term(s[xb_row + z], bonds[xb_row + z][0]);
+                        h = h + C::term(s[yf_row + z], bonds[i][1]);
+                        h = h + C::term(s[yb_row + z], bonds[yb_row + z][1]);
+                        h = h + C::term(s[row + zf], bonds[i][2]);
+                        h = h + C::term(s[row + zb], bonds[row + zb][2]);
                         attempt(state, i, h);
                     }
                 }
-                visit_generic(
-                    lattice,
-                    states,
-                    couplings,
-                    &spins,
-                    &mut attempt,
-                    row + l2 - 1,
-                );
             }
         }
         return;
     }
-
-    let Some((height, width)) = lattice
-        .square_shape()
-        .filter(|&(height, width)| height >= 3 && width >= 3)
-    else {
-        for i in 0..lattice.n_spins {
-            visit_generic(lattice, states, couplings, &spins, &mut attempt, i);
+    for i in 0..lattice.n_spins {
+        for state in states.iter_mut() {
+            let h = local_field(lattice, spins(state), couplings, i);
+            attempt(state, i, h);
         }
-        return;
-    };
-
-    for i in 0..width {
-        visit_generic(lattice, states, couplings, &spins, &mut attempt, i);
-    }
-
-    for row in 1..height - 1 {
-        let row_start = row * width;
-        visit_generic(lattice, states, couplings, &spins, &mut attempt, row_start);
-
-        for i in row_start + 1..row_start + width - 1 {
-            for state in states.iter_mut() {
-                let h = square_interior_field(spins(state), couplings, i, width);
-                attempt(state, i, h);
-            }
-        }
-
-        visit_generic(
-            lattice,
-            states,
-            couplings,
-            &spins,
-            &mut attempt,
-            row_start + width - 1,
-        );
-    }
-
-    for i in (height - 1) * width..height * width {
-        visit_generic(lattice, states, couplings, &spins, &mut attempt, i);
     }
 }
 
