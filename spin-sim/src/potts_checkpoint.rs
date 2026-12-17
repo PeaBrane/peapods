@@ -100,8 +100,10 @@ impl Potts {
             .map(|i| bits[i / 8] & (1 << (i % 8)) != 0)
             .collect();
         let colors: Vec<_> = labels
-            .chunks_exact(2)
-            .map(|b| u32::from(u16::from_le_bytes([b[0], b[1]])))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&b| u32::from(u16::from_le_bytes(b)))
             .collect();
         chain.restore(steps, &bonds, &colors)?;
         Ok(chain)

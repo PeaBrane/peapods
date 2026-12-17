@@ -21,9 +21,9 @@ fn stream(seed: u64, domain: u64, step: u64) -> Xoshiro256StarStar {
     let mix = |x| SplitMix64::seed_from_u64(x).next_u64();
     let mut keys = SplitMix64::seed_from_u64(mix(seed));
     let mut state = [0; 32];
-    for word in state.chunks_exact_mut(8) {
+    for word in state.as_chunks_mut::<8>().0 {
         let key = keys.next_u64().wrapping_add(step);
-        word.copy_from_slice(&mix(key ^ domain).to_le_bytes());
+        *word = mix(key ^ domain).to_le_bytes();
     }
     Xoshiro256StarStar::from_seed(state)
 }

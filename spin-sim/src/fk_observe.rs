@@ -141,7 +141,7 @@ impl Observer {
         parent.resize(n, -1);
         let mut n_open = 0;
         for (row, slots) in bonds.chunks_exact(2 * width).enumerate() {
-            for (col, pair) in slots.chunks_exact(2).enumerate() {
+            for (col, pair) in slots.as_chunks::<2>().0.iter().enumerate() {
                 let i = row * width + col;
                 if pair[0] && row + 1 < height {
                     join(parent, i, i + width);
