@@ -1,12 +1,12 @@
 ---
 name: simulate
-description: Set up and run peapods Monte Carlo simulations of Ising ferromagnets, Ising spin glasses and XY models from Python, the peapods CLI or the spin-sim Rust crate. Use when a user wants to simulate a spin model, use a custom lattice, custom or diluted couplings, choose update moves (Metropolis, Gibbs, Swendsen-Wang, Wolff, parallel tempering, Houdayer, Jörg, CMR, replica Monte Carlo), read observables from a run, or extract spin configurations and cluster snapshots.
+description: Set up and run peapods Monte Carlo simulations of Ising ferromagnets, Ising spin glasses, XY, Potts and random-cluster models from Python, the peapods CLI or the spin-sim Rust crate. Use when a user wants to simulate a spin model, use a custom lattice, custom or diluted couplings, choose update moves (Metropolis, Gibbs, Swendsen-Wang, Wolff, parallel tempering, Houdayer, Jörg, CMR, replica Monte Carlo), read observables from a run, or extract spin configurations and cluster snapshots.
 ---
 
 # Running peapods simulations
 
 An index of entry points. Read the referenced docstring or file for full detail; the
-public API is `peapods.Ising`, `peapods.XY`, the `peapods` CLI and the `spin-sim` crate.
+Python API includes `Ising`, `XY`, `Potts` and `RandomCluster`. There is also a `peapods` CLI and a `spin-sim` crate.
 Install with `uv pip install peapods` (wheels for Linux, macOS, Windows) or build from a
 checkout with `maturin develop --release` (see the develop skill).
 
@@ -16,9 +16,17 @@ checkout with `maturin develop --release` (see the develop skill).
 |---|---|---|
 | Ising ferromagnet or spin glass | `Ising(lattice_shape, couplings=..., temperatures=..., n_replicas=1, n_disorder=1, seed=None)` | `python/peapods/spin_models.py` |
 | XY (O(2)) model, signed bonds, dilution | `XY(lattice_shape, couplings=..., temperatures=..., n_replicas=1, n_disorder=1, occupation=None, seed=None)` | Hypercubic only, every extent ≥ 3; guide in `docs/xy.md` |
+| Potts spins and FK clusters | `Potts(shape, q, critical=True, algorithm="sw", seed=42)` | Integer q ≥ 2, or choose Wolff for single-cluster steps |
+| Random-cluster bonds | `RandomCluster(shape, q, p=0.5, seed=42)` | Real q > 0, Chayes–Machta or Sweeny. At q=1 this is independent percolation |
 | No Python | `spin_sim::{Lattice, Realization, run_sweep_parallel}`, `spin_sim::simulation::xy::XySimulation`, `spin_sim::config::SimConfig` | Crate `spin-sim` (docs.rs); `spin-sim/examples/bench.rs` is a complete driver |
 
-Every model holds `n_disorder` coupling realizations, each with `n_replicas` copies at
+For Potts and FK use rectangular square grids with open or periodic boundaries.
+See `docs/potts.md` for `sample`, marked-site `connectivities`, checkpoint replay,
+exact references and finite-size scaling. Start the CLI with
+`peapods potts --config examples/potts.toml`. Rust entry points are
+`spin_sim::potts::Potts` and `spin_sim::fk_observe::Observer`.
+
+The remaining sections cover Ising and XY. Each holds `n_disorder` coupling realizations, each with `n_replicas` copies at
 every temperature. All lattices are periodic. `seed` fixes couplings and dynamics;
 `None` draws fresh entropy.
 

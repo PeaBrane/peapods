@@ -1,5 +1,11 @@
 # Validation
 
+For the square-lattice Potts and random-cluster kernels, run the
+[small-system checks](../tests/test_potts.py) and the
+[native stationarity tests](../spin-sim/tests/potts_physics.rs).
+Then run `python validation/fk_reweight.py` to compare reweighted and direct
+draws, including a separate pilot for selecting the next q.
+
 Checks of peapods against published results: bounded scripts that run in CI and
 longer reproductions run offline, with their summaries and figures committed.
 

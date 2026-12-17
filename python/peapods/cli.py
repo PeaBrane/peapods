@@ -7,6 +7,7 @@ import tomllib
 import numpy as np
 
 from peapods import Ising
+from peapods.potts_cli import add_potts_args, run_potts_cli
 from peapods.sweep import _flatten_per_disorder_arrays, run_sweep
 
 COUPLING_CHOICES = ["ferro", "bimodal", "gaussian"]
@@ -606,7 +607,7 @@ def run_sweep_cli(args):
 def build_parser():
     parser = argparse.ArgumentParser(
         prog="peapods",
-        description="Ising Monte Carlo simulations from the command line.",
+        description="Ising, Potts and random-cluster Monte Carlo simulations.",
     )
     sub = parser.add_subparsers(dest="command")
 
@@ -625,6 +626,11 @@ def build_parser():
     # sweep subcommand
     sweep = sub.add_parser("sweep", help="Run parameter sweeps with optional plotting")
     _add_sweep_args(sweep)
+
+    potts = sub.add_parser(
+        "potts", help="Sample a Potts spin or FK random-cluster chain"
+    )
+    add_potts_args(potts)
 
     return parser
 
@@ -749,6 +755,11 @@ def main():
         run_bench(args)
     elif args.command == "sweep":
         run_sweep_cli(args)
+    elif args.command == "potts":
+        try:
+            run_potts_cli(args)
+        except (OSError, TypeError, ValueError, OverflowError) as exc:
+            parser.error(str(exc))
 
 
 if __name__ == "__main__":

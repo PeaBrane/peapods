@@ -2,8 +2,8 @@
 
 ![A 2D XY model quenched below the BKT temperature: vortex-antivortex pairs annihilate until one domain remains](assets/xy_quench.webp)
 
-A Python library for simulating Ising and XY spin systems with modern Monte Carlo methods.
-The core simulation loop is written in Rust (via PyO3) for performance, with a thin Python wrapper for ease of use.
+PeaPods simulates Ising, XY, Potts and random-cluster models in Python with a
+Rust Monte Carlo core.
 
 ## Reproduces published results
 
@@ -20,6 +20,7 @@ Scripts are in the repository's `validation/` directory.
 - Arbitrary, bimodal (±J), or Gaussian coupling distributions
 - Multiple replicas with overlap statistics for spin glass order parameters
 - XY vectors with signed couplings, site/bond dilution, embedded SW/Wolff and optional overrelaxation ([XY guide](xy.md))
+- [Potts and real-q random clusters](potts.md) on open or periodic square lattices, with marked-point connectivities, crossings, winding and finite-size scaling
 - Metropolis, Gibbs, Swendsen-Wang, Wolff, parallel tempering, Houdayer ICM, Jörg, CMR, and replica Monte Carlo algorithms ([overlap moves guide](overlap_moves.md))
 
 ## Quickstart

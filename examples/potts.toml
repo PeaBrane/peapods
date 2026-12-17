@@ -1,0 +1,20 @@
+# peapods potts --config examples/potts.toml
+[model]
+model = "potts"  # For real q, use "fk" and omit algorithm for the default kernel.
+shape = [16, 16]
+q = 3
+critical = true  # Or set p, or beta for Potts spins.
+boundary = "periodic"
+algorithm = "sw"
+seed = 42
+
+[sampling]
+n_sweeps = 1000
+warmup_sweeps = 100
+measure_interval = 5
+points = [[4, 4], [4, 12], [12, 12], [12, 4]]
+annulus = [8, 8, 1, 6]  # row, column, inner and outer square radii
+
+[output]
+output = "potts.npz"
+checkpoint = "potts.chk"

@@ -1,4 +1,5 @@
 mod execution;
+mod potts;
 mod xy;
 use execution::{
     coupling_count, execute, physics_dict, pt_dict, pt_snapshot, set_array, warmup_sweeps,
@@ -840,6 +841,7 @@ fn set_cluster_work<'py>(
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(boundary_factors, m)?)?;
     m.add_class::<IsingSimulation>()?;
+    m.add_class::<potts::PyPotts>()?;
     m.add_class::<xy::PyXySimulation>()?;
     Ok(())
 }

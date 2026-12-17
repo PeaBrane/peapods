@@ -13,9 +13,9 @@
 </p>
 <p align="center"><sub>A 2D XY model quenched to T = 0.1: vortex–antivortex pairs, where every color meets, annihilate until one domain remains (<a href="validation/plot/xy_quench_banner.py">script</a>).</sub></p>
 
-A Python library for simulating Ising and XY spin systems with modern Monte Carlo methods.
-The core simulation loop is written in Rust (via PyO3) for performance, with a thin Python wrapper for ease of use.
-Currently focused on spin glass simulation, where the combination of parallel tempering, replica cluster moves, and overlap statistics is of particular interest.
+PeaPods simulates Ising, XY, Potts and random-cluster models in Python with a
+Rust Monte Carlo core. Study spin glasses with parallel tempering and replica
+overlaps, or measure how distant sites connect through random bonds.
 
 ## Reproduces published results
 
@@ -44,6 +44,7 @@ Scripts and references for each result are listed in [`validation/`](validation/
 - Ising ferromagnets and spin glasses on periodic Bravais lattices (hypercubic, triangular, or any custom neighbor offsets)
 - XY vectors with signed couplings, site/bond dilution, embedded SW/Wolff and optional overrelaxation
 - Physical XY thermodynamics, helicity, structure factors, uniform correlation lengths, optional correlations and angle winding
+- [Potts spins and real-q random clusters](docs/potts.md) on open or periodic square lattices, with crossings, winding and marked-point connectivities
 - Arbitrary, bimodal (±J), or Gaussian coupling distributions
 - Multiple replicas with overlap statistics for spin glass order parameters
 
@@ -52,6 +53,7 @@ The following algorithms are currently supported:
 - Single-spin flips ([Metropolis](https://en.wikipedia.org/wiki/Metropolis%E2%80%93Hastings_algorithm) and [Gibbs sampling](https://en.wikipedia.org/wiki/Gibbs_sampling))
 - [Swendsen-Wang cluster updates](https://en.wikipedia.org/wiki/Swendsen%E2%80%93Wang_algorithm)
 - [Wolff cluster updates](https://en.wikipedia.org/wiki/Wolff_algorithm)
+- Chayes–Machta and Sweeny updates for the random-cluster model
 - [Parallel tempering](https://en.wikipedia.org/wiki/Parallel_tempering)
 - [Houdayer isoenergetic cluster move](https://arxiv.org/abs/cond-mat/0101116) (replica cluster move for spin glasses)
 - [Jörg move](https://arxiv.org/abs/cond-mat/0410328) (stochastic overlap cluster move)
@@ -118,6 +120,25 @@ More complete examples:
 - [`validation/plot/overlap_csd.py`](validation/plot/overlap_csd.py): CMR blue-cluster size distribution of the 2D ±J spin glass
 - [`skills/simulate/sweep_config.toml`](skills/simulate/sweep_config.toml): a `peapods sweep --config` template
 - The [agent skills](#agent-skills) index every model, lattice, move and output
+
+## Potts and random-cluster models
+
+How often do four sites belong to the same Fortuin–Kasteleyn (FK) cluster?
+Here `"1234"` groups all four marks together and `"13|24"` groups them into
+two separate pairs.
+
+```python
+from peapods import Potts
+
+model = Potts((16, 16), q=3, critical=True, seed=42)
+points = [(4, 4), (4, 12), (12, 4), (12, 12)]
+freq = model.connectivities(points, 1024, warmup_sweeps=256)
+print(freq["1234"], freq["13|24"])
+```
+
+Use `RandomCluster` for any real `q > 0`, including bond percolation at
+`q=1`. The [Potts and FK guide](docs/potts.md) covers the CLI, checkpoints,
+exact checks on small grids and finite-size scaling with block errors.
 
 ## XY models
 
@@ -189,4 +210,9 @@ Requires a Rust toolchain and [maturin](https://www.maturin.rs/):
 ```bash
 uv pip install maturin numpy
 maturin develop --release
+python -c 'import peapods'
 ```
+
+If an Apple Silicon build reports `mis-aligned LINKEDIT string pool` on
+import, try `maturin develop --release -- -C link-arg=-Wl,-fixup_chains`
+and repeat the import check.
