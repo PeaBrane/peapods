@@ -278,9 +278,8 @@ impl<S: Spin> ModelRealization<S> {
         self.system_ids = (0..n_systems).collect();
 
         let n_pairs = n_replicas / 2;
-        for i in 0..n_temps * n_pairs {
-            self.pair_rngs[i] =
-                Xoshiro256StarStar::seed_from_u64(child_seed(base_seed, PAIR_SEED_DOMAIN, i));
+        for (i, rng) in self.pair_rngs[..n_temps * n_pairs].iter_mut().enumerate() {
+            *rng = Xoshiro256StarStar::seed_from_u64(child_seed(base_seed, PAIR_SEED_DOMAIN, i));
         }
 
         self.energies.resize(n_systems, S::Value::default());
@@ -432,17 +431,22 @@ mod tests {
     }
 
     #[test]
-    fn reset_replays_spins_and_pt_state() {
+    fn reset_replays_spins_pair_rngs_and_pt_state() {
         let lattice = Lattice::new(vec![3, 3]);
         let couplings = vec![1.0; lattice.n_spins * lattice.n_neighbors];
         let mut realization = Realization::new(&lattice, couplings, &[1.0, 2.0], 2, 17);
         let initial_spins = realization.spins.clone();
+        let initial_pair_rngs = realization.pair_rngs.clone();
+        for rng in &mut realization.pair_rngs {
+            rng.jump();
+        }
         realization.system_ids.swap(0, 1);
         realization.pt.edge_attempts.fill(9);
 
         realization.reset(&lattice, 2, 2, 17);
 
         assert_eq!(realization.spins, initial_spins);
+        assert_eq!(realization.pair_rngs, initial_pair_rngs);
         assert_eq!(realization.system_ids, vec![0, 1, 2, 3]);
         assert_eq!(realization.pt_edge_attempts(), &[0]);
     }
