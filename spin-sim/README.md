@@ -1,13 +1,15 @@
 # spin-sim
 
-Pure-Rust Ising and XY Monte Carlo on periodic lattices: hypercubic, or any Bravais
-lattice given by forward neighbor offsets (`Lattice::with_offsets`).
+Pure-Rust Monte Carlo for Ising and XY spins on periodic lattices, and for
+Potts spins and random clusters on open or periodic square lattices.
+Use `Lattice::with_offsets` for custom Ising neighbor offsets.
 
 ## Algorithms
 
 - Single-spin flips (Metropolis, Gibbs)
 - Swendsen-Wang cluster updates
 - Wolff single-cluster updates
+- Chayes–Machta and Sweeny updates for real cluster weights
 - Parallel tempering (replica exchange)
 - Overlap cluster moves (Houdayer / pairN / Jörg / CMR / permN / gpermN / replica Monte Carlo) for spin glasses
 - Open and antiperiodic boundaries as a coupling transform (`Lattice::boundary_factors`)
@@ -55,6 +57,41 @@ let result = run_sweep_loop(
 
 println!("energies: {:?}", result.energies);
 ```
+
+## Potts and random-cluster models
+
+Use `potts::Potts` for both spin and bond chains. This example estimates the
+probability of a left-to-right crossing on an open grid.
+
+```rust
+use spin_sim::fk_observe::Observer;
+use spin_sim::potts::{Algorithm, Potts};
+
+let shape = [12, 16];
+let mut chain = Potts::new(shape, false, 2.5, 0.6, Algorithm::Cm, 42).unwrap();
+let mut observer = Observer::new(shape, false, &[], None).unwrap();
+for _ in 0..256 {
+    chain.step();
+}
+let mut crossings = 0;
+for _ in 0..1024 {
+    chain.step();
+    if observer.sample(&mut chain).unwrap().graph.spans[1] {
+        crossings += 1;
+    }
+}
+println!("{}", crossings as f64 / 1024.0);
+```
+
+`Algorithm::Sw` and `Wolff` sample integer Potts colors. `Cm` supports real
+q ≥ 1 and `Sweeny` supports q > 0. One step updates one Wolff cluster or
+performs one sweep for the other algorithms. `Observer::sample` refreshes
+the full FK graph for Wolff. Call `refresh_bonds()` before reading `bonds()`
+directly after a Wolff step.
+
+Use `chain.checkpoint()` and `Potts::from_checkpoint(&bytes)` to restart.
+See the [Potts and FK guide](../docs/potts.md) for conventions and
+`cargo run --release -p spin-sim --example bench_potts` for timings.
 
 ## Upgrading from 0.2.0
 

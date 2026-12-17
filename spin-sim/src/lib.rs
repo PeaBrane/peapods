@@ -1,4 +1,6 @@
-//! Pure-Rust Ising and XY Monte Carlo on periodic lattices.
+//! Pure-Rust Ising, XY, Potts and random-cluster Monte Carlo.
+//!
+//! See [`potts`] for integer spins and real cluster weights on rectangles.
 //!
 //! XY uses [`XySimulation`] and [`XyConfig`] with signed couplings, vector spins,
 //! physical moments and the shared scheduling, cluster and tempering engine.
@@ -60,7 +62,9 @@
 //! For a Python interface, see the [`peapods`](https://pypi.org/project/peapods/) package.
 
 pub mod config;
+pub mod fk_observe;
 pub mod geometry;
+pub mod potts;
 pub mod simulation;
 pub mod spins;
 pub mod statistics;
@@ -68,6 +72,7 @@ pub mod statistics;
 mod clusters;
 mod mcmc;
 mod parallel;
+mod potts_checkpoint;
 #[cfg(test)]
 mod test_utils;
 
