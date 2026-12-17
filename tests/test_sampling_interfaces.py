@@ -72,6 +72,7 @@ def test_fk_observe_shapes_and_noncanonical_winding_omission():
     assert "winding_x" not in observed
 
 
+@pytest.mark.filterwarnings("error::RuntimeWarning")
 def test_cmr_observe_and_full_ladder_pt_results():
     model = Ising(
         (4, 4),
@@ -106,6 +107,9 @@ def test_cmr_observe_and_full_ladder_pt_results():
         pt_schedule="full_ladder",
         warmup_ratio=0,
     )
+    # A single observation gives 2/3 wherever the overlap is nonzero.
+    expected = np.where(model.link_overlap2 == 0, np.nan, 2 / 3)
+    np.testing.assert_allclose(model.link_overlap_binder, expected, equal_nan=True)
     # Counters report this call's increments, not the running total (4 + 2).
     continued_pt = continued["per_disorder"]["parallel_tempering"]
     assert np.all(continued_pt["edge_attempts"] == 2)

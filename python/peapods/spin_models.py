@@ -13,6 +13,14 @@ GEOMETRIES = {
 }
 
 
+def _binder_cumulant(second, fourth):
+    # A short run can have no nonzero observations at a given temperature.
+    denominator = 3 * second**2
+    ratio = np.full_like(fourth, np.nan)
+    np.divide(fourth, denominator, out=ratio, where=denominator != 0)
+    return 1 - ratio
+
+
 def _seed_material(seed):
     if seed is not None and (not isinstance(seed, (int, np.integer)) or seed < 0):
         raise ValueError("seed must be a non-negative integer or None")
@@ -491,7 +499,7 @@ class Ising:
         # [<e^2>] - [<e>]^2 would add the disorder variance of <e>.
         self.energy_variance = result["energy_variance"]
 
-        self.binder_cumulant = 1 - self.mags4 / (3 * self.mags2**2)
+        self.binder_cumulant = _binder_cumulant(self.mags2, self.mags4)
         self.heat_capacity = self.n_spins * self.energy_variance / self.temperatures**2
 
         if "physics" in result:
@@ -502,12 +510,12 @@ class Ising:
             self.overlap = result["overlap"]
             self.overlap2 = result["overlap2"]
             self.overlap4 = result["overlap4"]
-            self.sg_binder = 1 - self.overlap4 / (3 * self.overlap2**2)
+            self.sg_binder = _binder_cumulant(self.overlap2, self.overlap4)
             self.link_overlap = result["link_overlap"]
             self.link_overlap2 = result["link_overlap2"]
             self.link_overlap4 = result["link_overlap4"]
-            self.link_overlap_binder = 1 - self.link_overlap4 / (
-                3 * self.link_overlap2**2
+            self.link_overlap_binder = _binder_cumulant(
+                self.link_overlap2, self.link_overlap4
             )
 
         if "overlap_histogram" in result:
