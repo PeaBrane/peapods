@@ -139,7 +139,9 @@ fn spin_updates_take_boltzmann_draws_to_the_joint_edwards_sokal_law() {
                 counts[256 * code as usize + mask(chain.bonds()) as usize] += 1;
             }
             let spin_counts: Vec<_> = counts
-                .chunks_exact(256)
+                .as_chunks::<256>()
+                .0
+                .iter()
                 .map(|row| row.iter().sum())
                 .collect();
             check_law(
