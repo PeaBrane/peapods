@@ -1,0 +1,67 @@
+from RattleIntegers.Integer use positive_part, negative_part, neg_ℤ, ltb_ℤ
+from native.Bool use ltb, eqb
+from Prim.Native.Nat use ℕ, suc, zero, ◌%◌, ◌+◌, ◌-◌, ◌*◌, ◌≤◌, ◌<◌
+from RattleIntegers.Integer use ℤ, pos, ◌+ℤ◌, ◌-ℤ◌, ◌*ℤ◌
+from native.List use get_or, set
+from std.Bool use Bool, cond, not, false
+from std.List use List
+
+abbrev pub spin : Bool → ℤ
+spin b = cond b (pos 1) (pos 0 -ℤ pos 1)
+
+abbrev pub at : List Bool → ℕ → ℤ
+at s i = spin (get_or s i false)
+
+abbrev pub mag : List Bool → ℕ → ℤ
+mag s zero = pos 0
+mag s (suc n) = mag s n +ℤ at s n
+
+unfoldable pub term : Bool → ℤ → ℤ
+term b j = cond (ltb 0 (positive_part j)) (spin b)
+             (cond (ltb 0 (negative_part j)) (pos 0 -ℤ spin b) (pos 0))
+
+-- Each axis counts a bond only from its source.
+abbrev pub east : ℕ → ℕ → ℕ
+east w k = cond (eqb (k % w + 1) w) (k + 1 - w) (k + 1)
+
+abbrev pub south : ℕ → ℕ → ℕ → ℕ
+south n w k = cond (ltb (k + w) n) (k + w) (k + w - n)
+
+unfoldable pub pair : Bool → Bool → ℤ → ℤ
+pair a b j = spin a *ℤ term b j
+
+abbrev pub edge : List Bool → List ℤ → ℕ → ℕ → ℤ
+edge s j k l = pair (get_or s k false) (get_or s l false) (get_or j k (pos 0))
+
+abbrev pub axis : List Bool → List ℤ → (ℕ → ℕ) → ℕ → ℤ
+axis s j f zero = pos 0
+axis s j f (suc n) = axis s j f n +ℤ edge s j n (f n)
+
+abbrev pub energy : List Bool → List ℤ → List ℤ → ℕ → ℕ → ℕ → ℤ
+energy s r d w n m = pos 0 -ℤ axis s r (east w) m -ℤ axis s d (south n w) m
+
+abbrev pub west : ℕ → ℕ → ℕ
+west w i = cond (eqb (i % w) 0) (i + w - 1) (i - 1)
+
+abbrev pub north : ℕ → ℕ → ℕ → ℕ
+north n w i = cond (ltb i w) (i + n - w) (i - w)
+
+abbrev pub part : List Bool → List ℤ → ℕ → ℕ → ℕ → ℤ
+part s j i p q = term (get_or s q false) (get_or j i (pos 0)) +ℤ term (get_or s p false) (get_or j p (pos 0))
+
+abbrev pub field : List Bool → List ℤ → List ℤ → ℕ → ℕ → ℕ → ℤ
+field s r d w n i = part s r i (west w i) (east w i) +ℤ part s d i (north n w i) (south n w i)
+
+-- Direct, immutable recurrence. Each index uses its own draw and the current state.
+abbrev pub proposal : List Bool → List ℤ → List ℤ → List ℤ → List ℤ → ℕ → ℕ → ℕ → Bool
+proposal s r d draws row w n i =
+    let gain = neg_ℤ (at s i) *ℤ field s r d w n i in
+    let threshold = get_or row (positive_part (pos 4 +ℤ gain)) (pos 0) in
+    let old = get_or s i false in
+    cond (ltb_ℤ (get_or draws i (pos 0)) threshold) (not old) old
+
+abbrev pub run : List Bool → List ℤ → List ℤ → List ℤ → List ℤ → ℕ → ℕ → ℕ → List Bool
+run s r d draws row w n zero = s
+run s r d draws row w n (suc i) =
+    let before = run s r d draws row w n i in
+    set before i (proposal before r d draws row w n i)

@@ -1,0 +1,188 @@
+//! One row-major sweep on a periodic rectangle. True is +1. Each site
+//! stores its right and down bonds, whose signs encode -1, 0 or +1.
+
+ghost { from native.List use get_or };
+
+#[total]
+fn spin(up: bool) -> i64
+    ensures exact { result ≡ specs.spin up }
+    ensures plus { up ≡ true → result ≡ pos 1 }
+    ensures minus { up ≡ false → result ≡ pos 0 -ℤ pos 1 }
+{
+    if up { 1 } else { -1 }
+}
+
+#[total]
+fn term(up: bool, j: i8) -> i64
+    ensures exact { result ≡ specs.term up j }
+    ensures range { (pos 0 -ℤ pos 1 ≤ℤ result) × (result ≤ℤ pos 1) }
+{
+    if j == 0 { return 0; }
+    if j > 0 { spin(up) } else { -spin(up) }
+}
+
+// H counts each right and down bond once.
+#[total]
+fn totals(w: usize, h: usize, s: &[bool], right: &[i8], down: &[i8]) -> (i64, i64)
+    requires width { 3 ≤ w }
+    requires height { 3 ≤ h }
+    requires size { w * h ≤ 16777216 }
+    requires rows { w + w + w ≤ w * h }
+    requires shape { length s.now ≡ w * h }
+    requires horizontal { length right.now ≡ w * h }
+    requires vertical { length down.now ≡ w * h }
+    ensures bounded_e { (pos 0 -ℤ pos 33554432 ≤ℤ result.0) × (result.0 ≤ℤ pos 33554432) }
+    ensures sum_h { result.0 ≡ specs.energy s.now right.now down.now w (w * h) (w * h) }
+    ensures count { result.1 ≡ specs.mag s.now (w * h) }
+    ensures bounded_m { (pos 0 -ℤ pos 16777216 ≤ℤ result.1) × (result.1 ≤ℤ pos 16777216) }
+{
+    let mut e = 0i64;
+    let mut m = 0i64;
+    let mut i = 0;
+    while i < w * h {
+        let east = if i % w + 1 == w { i + 1 - w } else { i + 1 };
+        let south = if i + w >= w * h { i + w - w * h } else { i + w };
+        let z = spin(s[i]);
+        let rx = term(s[east], right[i]);
+        let dy = term(s[south], down[i]);
+        prove! { z ≡ specs.at s.now i };
+        prove! { rx ≡ specs.term (get_or s.now (specs.east w i) false) (get_or right.now i (pos 0)) };
+        prove! { dy ≡ specs.term (get_or s.now (specs.south (w * h) w i) false) (get_or down.now i (pos 0)) };
+        e -= z * (rx + dy);
+        prove! { e ≡ specs.energy s.now right.now down.now w (w * h) (i + 1) };
+        m += z;
+        i += 1;
+    }
+    (e, m)
+}
+
+// Compare the cached left spin and direct reads at the same step of the scan.
+#[total]
+fn fields(w: usize, h: usize, i: usize, previous: bool, s: &[bool], reference: &[bool],
+          right: &[i8], down: &[i8]) -> (i64, i64)
+    requires width { 3 ≤ w }
+    requires rows { w + w + w ≤ (w * h) }
+    requires size { w * h ≤ 16777216 }
+    requires height { 3 ≤ h }
+    requires site { i < (w * h) }
+    requires shape { length s.now ≡ (w * h) }
+    requires same { reference.now ≡ s.now }
+    requires cached { 0 < i → previous ≡ get_or s.now (i - 1) false }
+    requires horizontal { length right.now ≡ (w * h) }
+    requires vertical { length down.now ≡ (w * h) }
+    ensures equal { result.0 ≡ result.1 }
+    ensures exact { result.0 ≡ specs.field s.now right.now down.now w (w * h) i }
+    ensures range { (pos 0 -ℤ pos 4 ≤ℤ result.0) × (result.0 ≤ℤ pos 4) }
+    ensures seam { specs.west w i < (w * h) }
+{
+    let n = w * h;
+    let x = i % w;
+    let left = if x == 0 { i + w - 1 } else { i - 1 };
+    let east = if x + 1 == w { i + 1 - w } else { i + 1 };
+    let north = if i < w { i + n - w } else { i - w };
+    let south = if i + w >= n { i + w - n } else { i + w };
+    let west_spin = if x == 0 { s[left] } else { previous };
+    prove! { west_spin ≡ get_or reference.now left false };
+
+    let rx = term(s[east], right[i]);
+    let lx = term(west_spin, right[left]);
+    let dy = term(s[south], down[i]);
+    let uy = term(s[north], down[north]);
+    prove! { left ≡ specs.west w i };
+    prove! { north ≡ specs.north n w i };
+    prove! { rx +ℤ lx ≡ specs.part s.now right.now i left (specs.east w i) };
+    prove! { dy +ℤ uy ≡ specs.part s.now down.now i north (specs.south n w i) };
+    let field = (rx + lx) + (dy + uy);
+
+    // Rebuild the coordinates and read all four neighbors directly.
+    let base = i - x;
+    let a = base + (if x == 0 { w - 1 } else { x - 1 });
+    let b = base + (if x == w - 1 { 0 } else { x + 1 });
+    let c = if i >= w { i - w } else { n - w + i };
+    let d = if i < n - w { w + i } else { i - (n - w) };
+    prove! { a ≡ left };
+    prove! { b ≡ east };
+    prove! { c ≡ north };
+    prove! { d ≡ south };
+    let horizontal = term(reference[b], right[i]) + term(reference[a], right[a]);
+    let vertical = term(reference[d], down[i]) + term(reference[c], down[c]);
+    prove! { horizontal ≡ rx +ℤ lx };
+    prove! { vertical ≡ dy +ℤ uy };
+    let sum = horizontal + vertical;
+    prove! { field ≡ sum };
+    (field, sum)
+}
+
+// Visit identical initial states in lockstep. Only the candidate caches left.
+#[total]
+pub fn check_sweep(w: usize, h: usize, s: &mut [bool], reference: &mut [bool],
+                   right: &[i8], down: &[i8], draws: &[i64], row: &[i64]) -> (i64, i64)
+    requires width { 3 ≤ w }
+    requires height { 3 ≤ h }
+    requires size { w * h ≤ 16777216 }
+    requires rows { w + w + w ≤ w * h }
+    requires shape { length s.old ≡ w * h }
+    requires initial { reference.old ≡ s.old }
+    requires horizontal { length right.now ≡ w * h }
+    requires vertical { length down.now ≡ w * h }
+    requires stream { length draws.now ≡ w * h }
+    requires table { length row.now ≡ 9 }
+    ensures agreement { s.new ≡ reference.new }
+    ensures trajectory { s.new ≡ specs.run s.old right.now down.now draws.now row.now w (w * h) (w * h) }
+    ensures delta_h { result.0 ≡ specs.energy s.new right.now down.now w (w * h) (w * h) -ℤ specs.energy s.old right.now down.now w (w * h) (w * h) }
+    ensures delta_m { result.1 ≡ specs.mag s.new (w * h) -ℤ specs.mag s.old (w * h) }
+{
+    let (e0, m0) = totals(w, h, s, right, down);
+    let mut de = 0i64;
+    let mut dm = 0i64;
+    let mut previous = false;
+    let n = w * h;
+    let mut i = 0;
+    while i < n {
+        let (field, sum) = fields(w, h, i, previous, s, reference, right, down);
+        let z = spin(s[i]);
+        prove! { z ≡ specs.at s.old i };
+        let gain = -z * field;
+        let accept = draws[i] < row[(4 + gain) as usize];
+        let updated = if accept { !s[i] } else { s[i] };
+        prove! { updated ≡ specs.proposal s.old right.now down.now draws.now row.now w n i };
+        s[i] = updated;
+        prove! { s.old ≡ specs.run args.s.old right.now down.now draws.now row.now w n (i + 1) };
+        if accept {
+            de -= 2 * gain;
+            dm -= 2 * z;
+        }
+        // The reference still holds the state just before this proposal.
+        prove! { specs.energy s.old right.now down.now w n n ≡ specs.energy reference.old right.now down.now w n n -ℤ (specs.spin updated -ℤ specs.at reference.old i) *ℤ field };
+        prove! { de ≡ specs.energy s.old right.now down.now w n n -ℤ specs.energy args.s.old right.now down.now w n n };
+        prove! { dm ≡ specs.mag s.old n -ℤ specs.mag args.s.old n };
+        prove! { updated ≡ get_or s.old i false };
+        previous = updated;
+
+        let index = if reference[i] { 4 - sum } else { 4 + sum };
+        prove! { index ≡ pos 4 +ℤ gain };
+        let take = draws[i] < row[index as usize];
+        prove! { take ≡ accept };
+        let next = if take { !reference[i] } else { reference[i] };
+        prove! { updated ≡ next };
+        reference[i] = next;
+        i += 1;
+    }
+    let (e1, m1) = totals(w, h, s, right, down);
+    assert!(e1 - e0 == de);
+    assert!(m1 - m0 == dm);
+    (de, dm)
+}
+
+// One accepted corner flip, then eleven draws exactly at the threshold.
+#[total]
+fn main() -> u8 {
+    let mut s = [true; 12];
+    let mut reference = [true; 12];
+    let bonds = [1i8; 12];
+    let draws = [0i64, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
+    let row = [1i64; 9];
+    let (de, dm) = check_sweep(4, 3, &mut s, &mut reference, &bonds, &bonds, &draws, &row);
+    if de != 8 || dm != -2 || s[0] { return 1; }
+    0
+}

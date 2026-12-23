@@ -1,0 +1,288 @@
+"""Run inside rattle/ in a disposable source tree. Never edit a live checkout."""
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+
+def build(target, *, reject_at=None):
+    start = time.monotonic()
+    result = subprocess.run(
+        [
+            "bazel",
+            "--host_jvm_args=-XX:ActiveProcessorCount=8",
+            "build",
+            "--jobs=8",
+            "--disk_cache=/cache/actions",
+            "--repository_cache=/cache/repos",
+            "--spawn_strategy=local",
+            "--noshow_progress",
+            "--nokeep_going",
+            target,
+        ],
+        capture_output=reject_at is not None,
+        text=True,
+    )
+    elapsed = time.monotonic() - start
+    if reject_at is not None:
+        log = result.stdout + result.stderr
+        goals = [
+            line.strip()
+            for line in log.splitlines()
+            if line.strip().startswith("goal ")
+        ]
+        if result.returncode != 1 or not any(reject_at in line for line in goals):
+            print(log[-2500:])
+            raise RuntimeError(f"Expected rejection at {reject_at!r}, got {goals!r}")
+        for goal in goals:
+            print(goal[:200])
+        if reject_at == "clause-gained":
+            print(log[-2500:])
+    else:
+        result.check_returncode()
+    print(target, "exit", result.returncode, "seconds", round(elapsed, 3), flush=True)
+    return elapsed
+
+
+def contracts():
+    target = "//pilot/contracts:peapods_flip"
+    elapsed = build(target)
+    binary = Path("bazel-bin/pilot/contracts/peapods_flip")
+    subprocess.run([binary], check=True)
+    report = {
+        "build_s": elapsed,
+        "sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
+    }
+    # Mutate only the disposable copy. The original source stays on the host.
+    src = Path("pilot/contracts/src/main.rt")
+    source = src.read_text()
+    mutant = source.replace(
+        "interaction: 2 * (gain as i64)", "interaction: 1 * (gain as i64)"
+    )
+    if source == mutant:
+        raise RuntimeError("No mutation applied")
+    src.write_text(mutant)
+    build(target, reject_at="clause-gained")
+    return {**report, "negative_control": "gained rejected"}
+
+
+def checked_sweep():
+    target = "//pilot/sweep:periodic"
+    elapsed = build(target)
+    binary = Path("bazel-bin/pilot/sweep/periodic")
+    subprocess.run([binary], check=True, timeout=15)
+    digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+    src = Path("pilot/sweep/src/main.rt")
+    source = src.read_text()
+    controls = {
+        "cached_across_seam": (
+            "if x == 0 { s[left] } else { previous }",
+            "previous",
+            "fields-claim-0 ",
+        ),
+        "half_energy": ("de -= 2 * gain;", "de -= gain;", "check_sweep-claim-4 "),
+        "inclusive_threshold": (
+            "draws[i] < row[(4",
+            "draws[i] <= row[(4",
+            "check_sweep-claim-1 ",
+        ),
+    }
+    rejected = {}
+    try:
+        for name, (old, new, goal) in controls.items():
+            if source.count(old) != 1:
+                raise RuntimeError(f"Expected one mutation site for {name}")
+            src.write_text(source.replace(old, new))
+            print("Checking", name, flush=True)
+            build(target, reject_at=goal)
+            rejected[name] = goal.strip()
+    finally:
+        src.write_text(source)
+    return {"build_s": elapsed, "sha256": digest, "rejected": rejected}
+
+
+def rustc(out, *, lto=True):
+    args = [
+        "rustc",
+        "--edition=2021",
+        "-Copt-level=3",
+        "-Cpanic=abort",
+        "-Ccodegen-units=1",
+        "-Ctarget-cpu=x86-64-v3",
+        "--target=x86_64-unknown-linux-musl",
+    ]
+    if lto:
+        args.append("-Clto=fat")
+    start = time.monotonic()
+    subprocess.run([*args, "pilot/kernel.rs", "-o", out], check=True)
+    return time.monotonic() - start
+
+
+def artifact(exe):
+    desc = subprocess.check_output(["file", "-b", exe], text=True).strip()
+    if "statically linked" not in desc and "static-pie linked" not in desc:
+        raise RuntimeError(desc)
+    return {
+        "bytes": exe.stat().st_size,
+        "file": desc,
+        "sha256": hashlib.sha256(exe.read_bytes()).hexdigest(),
+    }
+
+
+def cold():
+    # No cat probe, proofs, disk cache, preexisting Bazel server or Cargo build.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        rust = root / "rust"
+        plain = root / "plain"
+        plain_s = rustc(plain, lto=False)
+        rust_s = rustc(rust)
+        start = time.monotonic()
+        subprocess.run(
+            [
+                "bazel",
+                f"--output_user_root={root}/bazel",
+                "--host_jvm_args=-XX:ActiveProcessorCount=8",
+                "build",
+                "--jobs=8",
+                "--disk_cache=",
+                f"--repository_cache={root}/repos",
+                "--spawn_strategy=local",
+                "--noshow_progress",
+                "//pilot:no_proofs",
+            ],
+            check=True,
+        )
+        bazel_s = time.monotonic() - start
+        # As with rustc, give the compiler its standard library but no compiled
+        # application. Start from kernel.rs and write a new executable.
+        libraries = "core,os,access,heap,global,alloc,std"
+        direct = root / "rattle"
+        isolated = root / "direct"
+        isolated.mkdir()
+        shutil.copyfile("pilot/kernel.rs", isolated / "kernel.rs")
+        lib = Path("bazel-bin/library").resolve()
+        args = [
+            Path("build/rattle").resolve(),
+            "build",
+            "--unproved",
+            "--crate-name",
+            "no_proofs",
+            "--no-debug-assertions",
+            "no_proofs",
+            "--edition",
+            "no_proofs/2021",
+            "-O3",
+            "--whole-program",
+            "--no-fallback",
+            "--threads",
+            "8",
+            "--output",
+            direct,
+            "--library-crates",
+            libraries,
+            *(f"{x}={lib}/{x}/{x}.rti" for x in libraries.split(",")),
+            "no_proofs=kernel.rs,core,std",
+        ]
+        start = time.monotonic()
+        subprocess.run(args, cwd=isolated, check=True)
+        direct_s = time.monotonic() - start
+        result = dict(
+            rustc_s=rust_s,
+            rustc_no_lto_s=plain_s,
+            rattle_bazel_s=bazel_s,
+            rattle_direct_s=direct_s,
+            rust=artifact(rust),
+            rust_no_lto=artifact(plain),
+            rattle_bazel=artifact(Path("bazel-bin/pilot/no_proofs")),
+            rattle_direct=artifact(direct),
+        )
+        print(result, flush=True)
+        return result
+
+
+def compare(mode):
+    from compare import check
+
+    target = "//pilot:sweep"
+    times = {"rattle_dependencies_s": build("//tests/programs/cat")}
+    times["rattle_target_s"] = build(target)
+    rust, rattle = Path("/tmp/rust"), Path("/tmp/rattle")
+    times["rustc_s"] = rustc(rust)
+    shutil.copyfile("bazel-bin/pilot/sweep", rattle)
+    rattle.chmod(0o755)
+    times["original_s"] = build("//pilot:original")
+    original = Path("/tmp/original")
+    shutil.copyfile("bazel-bin/pilot/original", original)
+    original.chmod(0o755)
+    unstripped = [artifact(x) for x in (rust, rattle)]
+    binaries = []
+    for exe in (rust, rattle):
+        # Keep Rattle's original verdict bytes intact for testing and timing.
+        stripped = exe.with_suffix(".stripped")
+        subprocess.run(["strip", "--strip-all", "-o", stripped, exe], check=True)
+        binaries.append(artifact(stripped))
+    print("Stripped executables", binaries, flush=True)
+    root = Path("pilot/peapods")
+    subprocess.run(
+        [
+            "cargo",
+            "build",
+            "--locked",
+            "--release",
+            "--bin",
+            "production",
+            "-p",
+            "spin-sim",
+        ],
+        cwd=root,
+        env={
+            **os.environ,
+            "CARGO_HOME": "/cache/cargo",
+            "CARGO_BUILD_JOBS": "6",
+            "RUSTFLAGS": "-Ctarget-cpu=x86-64-v3",
+        },
+        check=True,
+    )
+    production = root / "target/release/production"
+    result = check(rust, rattle, production, original, mode == "bench")
+    result["original"] = artifact(original)
+    result["production_sha256"] = hashlib.sha256(production.read_bytes()).hexdigest()
+    return {
+        **result,
+        "times": times,
+        "unstripped": unstripped,
+        "stripped": binaries,
+        "size_pass": binaries[1]["bytes"] <= 0.9 * binaries[0]["bytes"],
+    }
+
+
+def main(mode):
+    if mode == "cold":
+        return cold()
+    if mode == "probe":
+        elapsed = build("//tests/programs/cat")
+        sample = b"Ising 2D\x00\xff"
+        data = subprocess.check_output(
+            ["bazel-bin/tests/programs/cat/cat"], input=sample
+        )
+        if sample != data:
+            raise RuntimeError("cat round trip failed")
+        print("cat proof and binary round trip passed")
+        return {"sample_s": elapsed}
+    if mode == "contracts":
+        return contracts()
+    if mode == "sweep":
+        return checked_sweep()
+    return compare(mode)
+
+
+if __name__ == "__main__":
+    report = main(sys.argv[1])
+    Path("pilot/report.json").write_text(json.dumps(report, indent=2) + "\n")

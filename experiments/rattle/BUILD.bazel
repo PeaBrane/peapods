@@ -1,0 +1,22 @@
+load("//bazel:rules.bzl", "rattle_binary")
+
+# The no_proofs target is a build-time control. Never execute it.
+[
+    rattle_binary(
+        name = name,
+        root = source,
+        srcs = [source],
+        deps = ["//library/std"],
+        crate_edition = "2021",
+        debug_assertions = False,
+        o3 = True,
+        whole_program = True,
+        fallback = False,
+        proved = name != "no_proofs",
+    )
+    for name, source in [
+        ("sweep", "kernel.rs"),
+        ("no_proofs", "kernel.rs"),
+        ("original", "baseline.rs"),
+    ]
+]

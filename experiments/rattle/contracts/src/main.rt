@@ -1,0 +1,111 @@
+//! Periodic neighbors and local flip arithmetic from spin-sim/src/mcmc/sweep.rs.
+//! The caller supplies the field and the outcome of the threshold comparison.
+
+#[total]
+pub fn adjacent(pos: usize, len: usize) -> (usize, usize)
+    requires extent { 3 ≤ len }
+    requires in_bounds { pos < len }
+    ensures next_bound { result.0 < len }
+    ensures prev_bound { result.1 < len }
+    ensures next_wrap { pos + 1 ≡ len → result.0 ≡ 0 }
+    ensures next_step { pos + 1 < len → result.0 ≡ pos + 1 }
+    ensures prev_wrap { pos ≡ 0 → result.1 ≡ len - 1 }
+    ensures prev_step { 0 < pos → result.1 ≡ pos - 1 }
+{
+    let next = if pos + 1 == len { 0 } else { pos + 1 };
+    let prev = if pos == 0 { len - 1 } else { pos - 1 };
+    (next, prev)
+}
+
+// Both endpoints must agree on which positive-direction edge they share.
+#[total]
+pub fn check_axis(pos: usize, len: usize) -> u8
+    requires extent { 3 ≤ len }
+    requires in_bounds { pos < len }
+    ensures reciprocal { result ≡ 0 }
+{
+    let (next, prev) = adjacent(pos, len);
+    if next == pos || prev == pos || next == prev {
+        return 1;
+    }
+    let from_next = adjacent(next, len);
+    let from_prev = adjacent(prev, len);
+    if from_next.1 != pos || from_prev.0 != pos {
+        return 2;
+    }
+    0
+}
+
+pub struct Flip {
+    pub spin: i8,
+    pub gain: i32,
+    pub interaction: i64,
+    pub magnetization: i64,
+}
+
+// For spins +1 and -1 the two cases of -spin * field are linear.
+// A valid unit lookup has |field| <= offset and 2 * offset + 1 fits i32.
+#[total]
+pub fn flip(spin: i8, field: i32, accepted: bool) -> Flip
+    requires unit_spin { (spin ≡ pos 1) ⊎ (spin ≡ pos 0 -ℤ pos 1) }
+    requires negatable { pos 0 -ℤ pos 2147483647 ≤ℤ field }
+    ensures gain_up { spin ≡ pos 1 → result.gain +ℤ field ≡ pos 0 }
+    ensures gain_down { spin ≡ pos 0 -ℤ pos 1 → result.gain ≡ field }
+    ensures unit_result { (result.spin ≡ pos 1) ⊎ (result.spin ≡ pos 0 -ℤ pos 1) }
+    ensures flipped { accepted ≡ true → result.spin +ℤ spin ≡ pos 0 }
+    ensures gained { accepted ≡ true → result.interaction ≡ pos 2 *ℤ result.gain }
+    ensures unchanged { accepted ≡ false → result.spin ≡ spin }
+    ensures no_gain { accepted ≡ false → result.interaction ≡ pos 0 }
+    ensures magnetization_delta { result.magnetization ≡ result.spin -ℤ spin }
+{
+    let gain = if spin == 1 { -field } else { field };
+    if accepted {
+        return Flip {
+            spin: -spin,
+            gain,
+            interaction: 2 * (gain as i64),
+            magnetization: -2 * (spin as i64),
+        };
+    }
+    Flip { spin, gain, interaction: 0, magnetization: 0 }
+}
+
+// The incident bond sum is s*h. Check the change by evaluating that sum
+// before and after the step, independently of the gain accumulator.
+#[total]
+pub fn check_step(spin: i8, field: i32, accepted: bool) -> u8
+    requires unit_spin { (spin ≡ pos 1) ⊎ (spin ≡ pos 0 -ℤ pos 1) }
+    requires negatable { pos 0 -ℤ pos 2147483647 ≤ℤ field }
+    ensures consistent { result ≡ 0 }
+{
+    let Flip { spin: new_spin, gain, interaction, magnetization } = flip(spin, field, accepted);
+    let h = field as i64;
+    let before = if spin == 1 { h } else { -h };
+    let after = if new_spin == 1 { h } else { -h };
+    if interaction != after - before {
+        return 1;
+    }
+    let Flip { spin: reversed, gain: other_gain, interaction: other_e, magnetization: other_m }
+        = flip(-spin, -field, accepted);
+    if reversed != -new_spin || other_gain != gain {
+        return 2;
+    }
+    if other_e != interaction || other_m != -magnetization {
+        return 3;
+    }
+    0
+}
+
+#[total]
+fn main() -> u8
+    ensures { result ≡ 0 }
+{
+    if check_axis(2, 3) != 0 {
+        return 1;
+    }
+    let Flip { spin, gain, interaction, magnetization } = flip(-1, 4, true);
+    if spin != 1 || gain != 4 || interaction != 8 || magnetization != 2 {
+        return 2;
+    }
+    check_step(1, -6, false)
+}

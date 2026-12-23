@@ -1,0 +1,145 @@
+//! Copy into spin-sim/src/bin/production.rs in a disposable source tree.
+//! The sweep protocol uses the next four raw draws in place of private RNG words.
+//! `production thresholds <2|3> <metropolis|gibbs> <temperature>` emits a native row.
+
+use rand::{RngCore, SeedableRng};
+use rand_xoshiro::Xoshiro256StarStar;
+use spin_sim::spins;
+use std::io::{self, Read, Write};
+
+#[allow(dead_code, unused_imports)]
+#[path = "../geometry/mod.rs"]
+mod geometry;
+#[allow(dead_code)]
+#[path = "../mcmc/mod.rs"]
+mod mcmc;
+#[allow(dead_code)]
+#[path = "../parallel.rs"]
+mod parallel;
+
+use geometry::Lattice;
+use mcmc::{threshold, uniform_draw, uniform_f32};
+use sweep::{single_spin_sweep, Acceptance, UnitCouplingLookup, UnitSweepDelta};
+
+// Compile the exact sweep source inside the adapter to access its private table.
+#[allow(dead_code)]
+mod sweep {
+    include!("../mcmc/sweep.rs");
+
+    pub(super) fn rows(lookup: &mut UnitCouplingLookup) -> &mut [i64] {
+        &mut lookup.thresholds
+    }
+}
+
+fn dump_thresholds(ndim: usize, rule: &str, temperature: f32) -> io::Result<()> {
+    assert!(matches!(ndim, 2 | 3));
+    assert!(temperature.is_finite() && temperature > 0.0);
+    let acceptance = match rule {
+        "metropolis" => Acceptance::Metropolis,
+        "gibbs" => Acceptance::Gibbs,
+        _ => panic!("expected metropolis or gibbs"),
+    };
+    let mut lookup = UnitCouplingLookup::new(&[], &[temperature], ndim, acceptance)
+        .expect("temperature outside production lookup range");
+    let mut output = io::stdout().lock();
+    for value in sweep::rows(&mut lookup) {
+        output.write_all(&value.to_le_bytes())?;
+    }
+    output.flush()
+}
+
+fn read<const N: usize>(input: &mut impl Read) -> io::Result<[u8; N]> {
+    let mut bytes = [0; N];
+    input.read_exact(&mut bytes)?;
+    Ok(bytes)
+}
+
+fn signed_bytes(input: &mut impl Read, len: usize) -> io::Result<Vec<i8>> {
+    let mut bytes = vec![0; len];
+    input.read_exact(&mut bytes)?;
+    Ok(bytes.into_iter().map(|x| x as i8).collect())
+}
+
+fn replay() -> io::Result<()> {
+    let mut input = io::stdin().lock();
+    let mut header = [0; 6];
+    for field in &mut header {
+        *field = u32::from_le_bytes(read(&mut input)?) as usize;
+    }
+    let [ndim, d0, d1, d2, k, sweeps] = header;
+    assert!((3..=256).contains(&d0) && (3..=256).contains(&d1));
+    assert!((ndim == 2 && d2 == 1) || (ndim == 3 && (3..=256).contains(&d2)));
+    assert!((1..=4).contains(&k) && sweeps <= 100_000);
+    let lattice = Lattice::new([d0, d1, d2][..ndim].to_vec());
+    let ns = lattice.n_spins;
+    let couplings: Vec<f32> = signed_bytes(&mut input, ns * ndim)?
+        .into_iter()
+        .map(f32::from)
+        .collect();
+
+    // The lookup branch uses only the supplied rows for acceptance. Temperature
+    // and rule here initialize the production table shape and validate the bonds.
+    let temperatures = vec![1.0; k];
+    let acceptance = Acceptance::Metropolis;
+    let mut lookup = UnitCouplingLookup::new(&couplings, &temperatures, ndim, acceptance)
+        .expect("expected unit couplings");
+    let mut rngs = Vec::with_capacity(k);
+    let mut spins = Vec::with_capacity(ns * k);
+    for row in sweep::rows(&mut lookup).chunks_exact_mut(4 * ndim + 1) {
+        let seed = read::<32>(&mut input)?;
+        assert_ne!(seed, [0; 32], "rand_xoshiro remaps the all-zero state");
+        rngs.push(Xoshiro256StarStar::from_seed(seed));
+        for entry in row {
+            *entry = i64::from_le_bytes(read(&mut input)?);
+        }
+        spins.extend(signed_bytes(&mut input, ns)?);
+    }
+    assert!(spins.iter().all(|&s| s == -1 || s == 1));
+
+    let ids: Vec<_> = (0..k).collect();
+    let mut deltas = vec![UnitSweepDelta::default(); k];
+    let mut totals = vec![UnitSweepDelta::default(); k];
+    for _ in 0..sweeps {
+        single_spin_sweep(
+            &lattice,
+            &mut spins,
+            &couplings,
+            &temperatures,
+            &ids,
+            &mut rngs,
+            true,
+            acceptance,
+            Some(&lookup),
+            Some(&mut deltas),
+        );
+        for (total, delta) in totals.iter_mut().zip(&deltas) {
+            total.interaction += delta.interaction;
+            total.magnetization += delta.magnetization;
+        }
+    }
+
+    let mut output = io::stdout().lock();
+    for (i, system) in spins.chunks_exact(ns).enumerate() {
+        for _ in 0..4 {
+            output.write_all(&rngs[i].next_u64().to_le_bytes())?;
+        }
+        output.write_all(&totals[i].interaction.to_le_bytes())?;
+        output.write_all(&totals[i].magnetization.to_le_bytes())?;
+        let bytes: Vec<_> = system.iter().map(|&spin| spin as u8).collect();
+        output.write_all(&bytes)?;
+    }
+    output.flush()
+}
+
+fn main() -> io::Result<()> {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    match args.as_slice() {
+        [] => replay(),
+        [name, dim, rule, temp] if name == "thresholds" => dump_thresholds(
+            dim.parse().expect("invalid dimension"),
+            rule,
+            temp.parse().expect("invalid temperature"),
+        ),
+        _ => panic!("usage: production [thresholds DIM RULE TEMPERATURE]"),
+    }
+}

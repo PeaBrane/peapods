@@ -1,0 +1,38 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌≤◌, ◌<◌, ◌*◌
+from Rattle.periodic.specs use mag, energy, run
+from Rattle.periodic.crate.given use totals-given, check_sweep-given
+from RattleIntegers.Integer use pos, ◌*ℤ◌, ◌-ℤ◌, ◌≤ℤ◌
+from native.List use get_or
+from std.Bool use false
+from std.Path use ◌≡◌
+
+abbrev pub totals {𝓁} : totals-given {𝓁, _}
+totals = record {
+  loop-i = λ now.
+      (now.i ≤ now.w * now.h)
+    × (pos 0 -ℤ pos 2 *ℤ pos now.i ≤ℤ now.e) × (now.e ≤ℤ pos 2 *ℤ pos now.i)
+    × (now.e ≡ energy now.s.now now.right.now now.down.now now.w (now.w * now.h) now.i)
+    × (now.m ≡ mag now.s.now now.i)
+    × (pos 0 -ℤ pos now.i ≤ℤ now.m) × (now.m ≤ℤ pos now.i);
+  loop-i-measure = λ now. now.w * now.h - now.i;
+}
+
+abbrev pub check_sweep {𝓁} : check_sweep-given {𝓁, _}
+check_sweep = record {
+  loop-i = λ now.
+      (now.i ≤ now.n)
+    × (0 < now.i → now.previous ≡ get_or now.s.old (now.i - 1) false)
+    × (now.de ≡ energy now.s.old now.right.now now.down.now now.w now.n now.n
+           -ℤ energy now.args.s.old now.right.now now.down.now now.w now.n now.n)
+    × (now.dm ≡ mag now.s.old now.n -ℤ mag now.args.s.old now.n)
+    × (now.s.old ≡ now.reference.old)
+    × (now.s.old ≡ run now.args.s.old now.right.now now.down.now now.draws.now now.row.now now.w now.n now.i)
+    × (now.s.new ≡ now.args.s.new)
+    × (now.reference.new ≡ now.args.reference.new)
+    × (pos 0 -ℤ pos 8 *ℤ pos now.i ≤ℤ now.de) × (now.de ≤ℤ pos 8 *ℤ pos now.i)
+    × (pos 0 -ℤ pos 2 *ℤ pos now.i ≤ℤ now.dm) × (now.dm ≤ℤ pos 2 *ℤ pos now.i);
+  loop-i-measure = λ now. now.n - now.i;
+}
