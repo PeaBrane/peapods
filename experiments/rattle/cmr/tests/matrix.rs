@@ -56,7 +56,28 @@ fn pack(bits: [usize; 9]) -> usize {
         .sum()
 }
 
-fn matrix(seed: usize, k: u8, red: usize) -> bool {
+// Candidate stationary masses per microstate from equilibrium.py. Count
+// unsatisfied edge incidences across both copies and whether their unique
+// minority edges coincide (then either zero or four edges are mixed).
+fn mass(pair: usize, red: usize) -> usize {
+    let levels = EDGES.map(|(i, j, _, sign)| level(pair, i, j, sign));
+    let defects = 8 - levels.iter().sum::<usize>();
+    let mixed = levels.iter().filter(|&&t| t == 1).count();
+    let index = match defects {
+        2 => 0,
+        4 => 1,
+        6 => 2,
+        _ => unreachable!(),
+    };
+    match (red, mixed) {
+        (2, _) => [16, 4, 1][index],
+        (1, 0 | 4) => [1296, 64, 81][index],
+        (1, 2) => [576, 144, 36][index],
+        _ => unreachable!(),
+    }
+}
+
+fn matrix(seed: usize, k: u8, red: usize, incoming: &mut [usize; 256]) -> bool {
     let mut bonds = [0; 18];
     for &(_, _, slot, sign) in &EDGES {
         bonds[slot] = sign;
@@ -64,6 +85,7 @@ fn matrix(seed: usize, k: u8, red: usize) -> bool {
     let mut flux = vec![[0usize; 256]; 256];
     for (pair, row) in flux.iter_mut().enumerate() {
         let mut expected = [0i32; 256];
+        let stationary = mass(pair, red);
         let mut weight = 1;
         for &(i, j, _, sign) in &EDGES {
             weight *= [1, 4 - red, 4][level(pair, i, j, sign)];
@@ -95,6 +117,7 @@ fn matrix(seed: usize, k: u8, red: usize) -> bool {
             expected[pack(blue) | (pack(grey) << 4)] -= 1;
             let next = pack(a.map(usize::from)) | (pack(b.map(usize::from)) << 4);
             row[next] += weight;
+            incoming[next] += stationary;
         }
         assert_eq!(expected, [0; 256], "pair={pair} seed={seed} k={k}");
     }
@@ -102,12 +125,22 @@ fn matrix(seed: usize, k: u8, red: usize) -> bool {
 }
 
 fn main() {
-    for seed in 0..4 {
-        for k in 1..=3 {
-            assert!(matrix(seed, k, 2), "seed={seed} k={k}");
+    for red in [2, 1] {
+        let mut incoming = [0; 256];
+        for seed in 0..4 {
+            for k in 1..=3 {
+                let symmetric = matrix(seed, k, red, &mut incoming);
+                if red == 2 {
+                    assert!(symmetric, "seed={seed} k={k}");
+                } else if seed == 0 && k == 1 {
+                    assert!(!symmetric);
+                }
+            }
+        }
+        // This check uses the pooled, unweighted transition counts. The
+        // flux symmetry check above uses the edge weights for each red cut.
+        for (pair, total) in incoming.into_iter().enumerate() {
+            assert_eq!(total, 4 * 3 * 256 * mass(pair, red));
         }
     }
-    // The same two traversals still agree with incompatible cutoffs, but
-    // the weighted transition matrix need no longer be symmetric.
-    assert!(!matrix(0, 1, 1));
 }
