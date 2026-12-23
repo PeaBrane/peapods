@@ -6,10 +6,18 @@ The timed Rust optimization is in the four-system square loop. Follow-up
 checks also found [three simulator bugs](#rust-regressions).
 Rattle stays outside the Cargo workspace and release pipeline.
 
-**Decision.** Keep the Rust change. [Tuning the Rattle loop](#rattle-follow-up)
-cut its elapsed time by 12–30%. The executable was 53% smaller than Rust's,
-but only one of eight workloads met the speed target against production.
-None met it against rustc compiling the same source.
+**Decision.** Keep the production sweep in Rust. The
+[archived tuning run](#rattle-follow-up) cut Rattle's elapsed time by 12–30%.
+The executable was 53% smaller than Rust's, but only one of eight workloads
+met the speed target against production. None met it against rustc compiling
+the same source.
+
+**Current experiment.** The [kernel](kernel.rs) now draws before the threshold
+lookup and keeps the RNG state and running totals local for a single system.
+In 2D the contribution from the other three neighbors can be computed
+independently of the previous flip. The tables below predate these changes. To inspect
+the source used for the archived timings and cold builds, run
+`git show a2d846a:experiments/rattle/kernel.rs`.
 
 **Verification.** The separate [one-system program](sweep/src/main.rt)
 has a checked functional proof from a seed and a finite acceptance parameter
@@ -18,7 +26,7 @@ See [what was proved](#a-whole-2d-sweep) and the [proof notes](sweep/README.md).
 
 ## Cold application builds
 
-Three fresh Modal containers compiled [the tuned source](kernel.rs). Times
+Three fresh Modal containers compiled the archived tuned source. Times
 include compilation and linking. The compilers were installed in the image.
 The direct comparison starts with standard-library artifacts available and
 no compiled application. Rust used musl, O3, one codegen unit and abort on
@@ -139,7 +147,7 @@ startup and setup included, long runs took 10–29% less time than original
 Rattle, and short runs took 5–27% less.
 
 [The original loop](baseline.rs) computed each neighbor on demand.
-[The tuned loop](kernel.rs) stores both directions of every bond once, then
+The archived tuned loop stores both directions of every bond once, then
 carries the immediately preceding updated spin along the row. At the first
 site the preceding spin is across the seam and still has its old value.
 The new loop uses a mask to apply the spin and observable changes after the

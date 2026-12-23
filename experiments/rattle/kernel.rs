@@ -22,16 +22,23 @@ fn draw(rng: &mut [u64; 4]) -> i64 {
     (result >> 2) as i64
 }
 
+// Each term is 0 or ±1. Gains fit in [-6, 6] and indices in [0, 12].
+// Even 100_000 sweeps of 256³ sites add at most 6 * 100_000 * 256³
+// in absolute value per system, so the wrapping operations below are exact.
 #[inline]
 fn attempt(system: &mut System, i: usize, field: i32, offset: i32) -> u8 {
+    // Drawing first let Rattle compare directly against the threshold table.
+    let x = draw(&mut system.rng);
     let current = &mut system.spins[i];
     let spin = *current as i8 as i32;
-    let gain = -spin * field;
-    let threshold = system.thresholds[(gain + offset) as usize];
+    let gain = (-spin).wrapping_mul(field);
+    let threshold = system.thresholds[gain.wrapping_add(offset) as usize];
     // A true comparison sets all bits. XOR with -2 swaps +1 and -1.
-    let mask = -((draw(&mut system.rng) < threshold) as i32);
-    system.gain_sum += (gain & mask) as i64;
-    system.magnetization -= ((2 * spin) & mask) as i64;
+    let mask = -((x < threshold) as i32);
+    system.gain_sum = system.gain_sum.wrapping_add((gain & mask) as i64);
+    system.magnetization = system
+        .magnetization
+        .wrapping_sub(((2 * spin) & mask) as i64);
     let new_spin = (spin ^ (mask & -2)) as u8;
     *current = new_spin;
     new_spin
@@ -84,8 +91,50 @@ fn geometry<const N: usize>(shape: [usize; 3], bonds: &[u8]) -> Vec<Site<N>> {
 }
 
 fn visit<const K: usize, const N: usize>(systems: &mut [System; K], sites: &[Site<N>]) {
-    // Inside a row the previous site was just updated. Only the first site
-    // needs the spin at the far end of the row from the start of this sweep.
+    // Only at a row boundary does the left neighbor still have its old spin.
+    // For one system keep the draw state and totals local across the row updates.
+    if K == 1 {
+        let system = &mut systems[0];
+        let mut rng = system.rng;
+        let mut sum = system.gain_sum;
+        let mut dm = system.magnetization;
+        let s = &mut system.spins;
+        let mut prev = 0i32;
+        for (i, site) in sites.iter().enumerate() {
+            let x = draw(&mut rng);
+            let n = &site.neighbor;
+            let c = &site.coupling;
+            let j = n[N - 1] as usize;
+            let left = if j > i { s[j] as i8 as i32 } else { prev };
+            let mut h = term(s[n[0] as usize], c[0])
+                + term(s[n[1] as usize], c[1])
+                + term(s[n[2] as usize], c[2]);
+            if N == 6 {
+                h += term(s[n[4] as usize], c[4]) + term(s[n[3] as usize], c[3]);
+            }
+            let bond = c[N - 1] as i32;
+            let spin = s[i] as i8 as i32;
+            let gain = if N == 4 {
+                // Both products can start before the preceding flip is known.
+                let bias = -spin * h;
+                let weight = spin * bond;
+                bias - left * weight
+            } else {
+                (-spin).wrapping_mul(h + left * bond)
+            };
+            let threshold = system.thresholds[gain.wrapping_add(N as i32) as usize];
+            let mask = -((x < threshold) as i32);
+            sum = sum.wrapping_add((gain & mask) as i64);
+            dm = dm.wrapping_sub(((2 * spin) & mask) as i64);
+            prev = spin ^ (mask & -2);
+            s[i] = prev as u8;
+        }
+        system.rng = rng;
+        system.gain_sum = sum;
+        system.magnetization = dm;
+        return;
+    }
+    // Interleave independent systems to share the site data.
     let mut prev = [0u8; K];
     for (i, site) in sites.iter().enumerate() {
         for k in 0..K {
@@ -186,8 +235,8 @@ fn main() {
     let d2 = read_size(&mut input);
     let k = read_size(&mut input);
     let sweeps = read_size(&mut input);
-    assert!(d0 >= 3 && d0 <= 256 && d1 >= 3 && d1 <= 256);
-    assert!((ndim == 2 && d2 == 1) || (ndim == 3 && d2 >= 3 && d2 <= 256));
+    assert!((3..=256).contains(&d0) && (3..=256).contains(&d1));
+    assert!((ndim == 2 && d2 == 1) || (ndim == 3 && (3..=256).contains(&d2)));
     assert!(sweeps <= 100_000);
     let shape = [d0, d1, d2];
     match k {
