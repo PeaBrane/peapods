@@ -1,0 +1,174 @@
+from RattleGenerated.Prelude use ThisTarget, inl, inr
+mod proofs ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.cmr.crate.needs as needs
+from Rattle.cmr.specs use
+    Edges, action, admissible, advance, count, legal, level, live, marked, mass, multiplicity,
+    neighbours, skip, status, updated, ways, weight
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from RattleIntegers.Integer use ℤ
+from RattleIntegers.Proofs.Integer use integers
+from native.Bool use eqb, ltb
+from native.List use get_or, get_or-set-ne, get_or-set_same, length, set
+from native.Nat use add-suc, add-zero, mul_assoc, mul_comm
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, ◌≡◌
+
+pub count_le : (m : List ℕ) (n : ℕ) → count m n ≤ n
+count_le m zero = omega
+count_le m (suc n) = grind (count_le m n)
+
+pub count_free : (m : List ℕ) (n i : ℕ) → i < n → get_or m i 0 ≡ 0 → count m n < n
+count_free m zero i hi hz = omega
+count_free m (suc n) i hi hz =
+    let prev : i < n → count m n < n = λ p. count_free m n i p hz in grind (count_le m n)
+
+pub count_set : (m : List ℕ) (n i v : ℕ)
+    → i < length m
+    → get_or m i 0 ≡ 0
+    → 0 < v
+    → count (set m i v) n ≡ count m n + cond (ltb i n) 1 0
+count_set m zero i v ok empty posv = grind_qf
+count_set m (suc n) i v ok empty posv =
+    let ih = count_set m n i v ok empty posv in grind (get_or-set_same, get_or-set-ne)
+
+pub skip_add : (g : List ℕ) (a b : ℕ) → skip (skip g a) b ≡ skip g (a + b)
+skip_add g a zero = rw (add-zero a) refl
+skip_add g a (suc b) = rw (add-suc a b) (ap advance (skip_add g a b))
+
+pub ruleset default_tactic =
+    (with_elements, get_or-set_same, get_or-set-ne, count_le, count_free, count_set, skip_add)
+
+pub visit-in_bounds-s {𝓁} : needs.visit-in_bounds-s-goal {𝓁}
+visit-in_bounds-s k =
+    let a = k.args in
+    let free : get_or a.m.old a.j 0 ≡ 0 = grind with_elements in
+    grind (count_free a.m.old a.n a.j k.requires.site free)
+
+pub count_before : (m : List ℕ) (n i v : ℕ) → n ≤ i → count (set m i v) n ≡ count m n
+count_before m zero i v h = refl
+count_before m (suc n) i v h = grind (count_before m n i v omega, get_or-set-ne)
+
+pub count_push : (m : List ℕ) (i v : ℕ)
+    → i < length m
+    → count (set m i v) (i + 1) ≡ count m i + cond (eqb v 0) 0 1
+count_push m i v h =
+    let eq : i + 1 ≡ suc i = omega in rw eq (grind (count_before m i i v omega, get_or-set_same))
+
+pub start-loop-i-preserved {𝓁} : needs.start-loop-i-preserved-goal {𝓁}
+start-loop-i-preserved k =
+    let l = k.loop-i in
+    let inv = l.invariant in
+    let eq : k.i.result ≡ suc l.i = omega in
+    (omega, grind_qf, refl, refl,
+      grind
+        (count_push l.m l.i 0 (grind with_elements), count_push l.m l.i 1 (grind with_elements)),
+      λ j h. grind (inv.5 j, get_or-set_same, get_or-set-ne),
+      λ j h. grind (inv.6 j, with_elements, get_or-set_same, get_or-set-ne),
+      rw eq (grind with_elements))
+
+pub scan-loop-d-preserved {𝓁} : needs.scan-loop-d-preserved-goal {𝓁}
+scan-loop-d-preserved k =
+    let l = k.loop-d in
+    let inv = l.invariant in
+    let v = k.visit-top.ensures in
+    let eq : k.d.result ≡ suc l.d = omega in
+    (omega, refl, refl, refl, v.sum, v.valid, λ j h p. v.keep j h (inv.6 j h p), grind_qf, grind_qf,
+      grind skip_add, rw eq (grind with_elements))
+
+pub search-loop-k-preserved {𝓁} : needs.search-loop-k-preserved-goal {𝓁}
+search-loop-k-preserved k =
+    let l = k.loop-k in
+    let inv = l.invariant in
+    let eq : k.k.result ≡ suc l.k = omega in
+    elim k.if-t-gt0.branch [
+      | inl way ↦
+          let v = way.scan-top.ensures in
+          let head = way.prove in
+          rw (way.m-is, way.s-is, way.rng-is, way.t-is, way.used-is, eq) (omega, refl, refl, refl,
+              λ h. grind_qf, v.valid, λ j h p. v.keep j h (inv.6 j h p), grind_qf, grind skip_add,
+              grind only (head, v.state, inv.9, way.t.is, way.if-t-gt0.is))
+      | inr way ↦
+          rw (way.m-is, way.s-is, way.rng-is, way.t-is, way.used-is, eq)
+            (omega, refl, refl, refl, λ h. omega, inv.5, inv.6, omega, inv.8, grind_qf)
+    ]
+
+pub scan-returns-clause-state {𝓁} : needs.scan-returns-clause-state-goal {𝓁}
+unfolding neighbours
+scan-returns-clause-state k =
+    let same : k.loop-d.d ≡ 4 = omega in
+    grind only (same, k.end-m, k.end-s, k.end-rng, k.loop-d.invariant.10)
+
+-- Closed bonds have a common equilibrium weight times draw count exactly
+-- when the two finite thresholds have compatible complements.
+pub closed_factor : (d p r t : ℕ)
+    → p ≤ d
+    → r ≤ d
+    → (d - r) * (d - r) ≡ d * (d - p)
+    → mass d p r t * ways d p r t 0 ≡ d * (d - p)
+closed_factor d p r t bp br relation = grind (mul_comm (d - p) d)
+
+pub red_preserved : (a b x y : Bool) (j : ℤ) (k : ℕ) (u v g : Bool)
+    → let m = action a b k u g in
+      let n = action x y k v g in eqb (level a b x y j) 1 ≡ eqb (level m.0 m.1 n.0 n.1 j) 1
+unfolding level
+red_preserved a b x y j k u v g = grind integers
+
+pub blue_preserved : (a b x y : Bool) (j : ℤ) (k : ℕ) (u g : Bool)
+    → let m = action a b k u g in
+      let n = action x y k u g in level a b x y j ≡ level m.0 m.1 n.0 n.1 j
+unfolding level
+blue_preserved a b x y j k u g = grind integers
+
+pub edge_balance : (a b x y : Bool) (j : ℤ) (k d p r c : ℕ) (u g v h : Bool)
+    → p ≤ d
+    → r ≤ d
+    → (d - r) * (d - r) ≡ d * (d - p)
+    → admissible c u g v h
+    → let m = action a b k u g in
+      let n = action x y k v h in
+      let t = level a b x y j in
+      let z = level m.0 m.1 n.0 n.1 j in
+      mass d p r t * ways d p r t c ≡ mass d p r z * ways d p r z c
+edge_balance a b x y j k d p r c u g v h bp br relation ok =
+    let m = action a b k u g in
+    let n = action x y k v h in
+    let first = closed_factor d p r (level a b x y j) bp br relation in
+    let last = closed_factor d p r (level m.0 m.1 n.0 n.1 j) bp br relation in
+    let blue = blue_preserved a b x y j k u g in
+    let red = red_preserved a b x y j k u v g in grind_qf
+
+pub separate : (a b c d : ℕ) → a * b * (c * d) ≡ a * c * (b * d)
+separate a b c d = rw (mul_assoc, ← mul_assoc b, mul_comm b c, mul_assoc c, ← mul_assoc a) refl
+
+pub balance : (a b x y : List Bool) (u g : List ℕ) (n k d p r : ℕ) (es : Edges)
+    → p ≤ d
+    → r ≤ d
+    → (d - r) * (d - r) ≡ d * (d - p)
+    → legal u g n es
+    → updated a b x y u g k n
+    → weight a b d p r es * multiplicity a b d p r es
+      ≡ weight x y d p r es * multiplicity x y d p r es
+balance a b x y u g n k d p r [] bp br relation ok flip = refl
+balance a b x y u g n k d p r (e ∷ es) bp br relation ok flip =
+    let ih = balance a b x y u g n k d p r es bp br relation ok.3 flip in
+    let l = flip e.0 ok.0 in
+    let f = flip e.1 ok.1 in
+    let step =
+      edge_balance (get_or a e.0 false) (get_or b e.0 false) (get_or a e.1 false)
+        (get_or b e.1 false) e.2 k d p r e.3 (live u e.0) (live g e.0) (live u e.1) (live g e.1) bp
+        br relation ok.2 in
+    let same : mass d p r (status a b e) * ways d p r (status a b e) e.3
+        ≡ mass d p r (status x y e) * ways d p r (status x y e) e.3 =
+      grind only (l, f, step) in
+    rw (separate, ih, same, ← separate) refl
+
+pub cmr-returns-clause-flux {𝓁} : needs.cmr-returns-clause-flux-goal {𝓁}
+cmr-returns-clause-flux k p r hp hr bp br relation es ok =
+    let a = k.args in
+    let flip : updated a.a.old a.b.old a.a.new a.b.new a.blue.new a.grey.new a.k a.n =
+      rw (k.end-a, k.end-b, k.end-blue, k.end-grey, ← k.requires.pair.0)
+        k.apply-moved.ensures.spins in
+    balance a.a.old a.b.old a.a.new a.b.new a.blue.new a.grey.new a.n a.k 4611686018427387904 p r es
+      bp br relation ok flip

@@ -1,0 +1,85 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.cmr.crate.given use apply-given, scan-given, search-given, start-given
+from Rattle.cmr.specs use
+    count, init, live, marked, moves, retains, run, scan as scan_prefix, seed_at, skip, updated,
+    valid
+from native.List use get_or, length
+from std.Bool use false, true
+from std.Path use ◌≡◌
+
+abbrev pub start {𝓁} : start-given {𝓁, _}
+start = record {
+  loop-i = λ now.
+      (now.i ≤ now.n)
+      × (now.t ≤ now.i)
+      × (now.m.new ≡ now.args.m.new)
+      × (now.s.new ≡ now.args.s.new)
+      × (count now.m.old now.i ≡ now.t)
+      × valid now.s.old now.n now.t
+      × ((j : ℕ) → j < now.i → live now.m.old j ≡ seed_at now.second now.blue.now now.seed j)
+      × ((now.m.old, now.s.old, now.t, now.rng.now, 0)
+          ≡ init now.args.m.old now.args.s.old now.rng.now now.second now.blue.now now.seed now.i);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub scan {𝓁} : scan-given {𝓁, _}
+scan = record {
+  loop-d = λ now.
+      (now.d ≤ 4)
+      × (now.m.new ≡ now.args.m.new)
+      × (now.s.new ≡ now.args.s.new)
+      × (now.rng.new ≡ now.args.rng.new)
+      × (count now.m.old now.n ≡ now.t + now.done)
+      × valid now.s.old now.n now.t
+      × retains now.args.m.old now.m.old now.n
+      × (now.args.used ≤ now.used)
+      × (now.used ≤ now.args.used + now.d)
+      × (now.rng.old ≡ skip now.args.rng.old (now.used - now.args.used))
+      × ((now.m.old, now.s.old, now.t, now.rng.old, now.used)
+          ≡ scan_prefix now.a.now now.b.now now.bonds.now now.blue.now now.second now.w now.n now.pb
+              now.pr now.i
+              (now.args.m.old, now.args.s.old, now.args.t, now.args.rng.old, now.args.used) now.d);
+  loop-d-measure = λ now. 4 - now.d;
+}
+
+abbrev pub search {𝓁} : search-given {𝓁, _}
+search = record {
+  loop-k = λ now.
+      (now.k ≤ now.n)
+      × (now.m.new ≡ now.args.m.new)
+      × (now.s.new ≡ now.args.s.new)
+      × (now.rng.new ≡ now.args.rng.new)
+      × (0 < now.t → count now.m.old now.n ≡ now.t + now.k)
+      × valid now.s.old now.n now.t
+      × ((j : ℕ)
+          → j < now.n
+          → seed_at now.second now.blue.now now.seed j ≡ true
+          → marked now.m.old j)
+      × (now.used ≤ 4 * now.k)
+      × (now.rng.old ≡ skip now.args.rng.old now.used)
+      × ((now.m.old, now.s.old, now.t, now.rng.old, now.used)
+          ≡ run now.a.now now.b.now now.bonds.now now.blue.now now.second now.w now.n now.pb now.pr
+              (init now.args.m.old now.args.s.old now.args.rng.old now.second now.blue.now now.seed
+                now.n)
+              now.k);
+  loop-k-measure = λ now. now.n - now.k;
+}
+
+abbrev pub apply {𝓁} : apply-given {𝓁, _}
+apply = record {
+  loop-i = λ now.
+      (now.i ≤ length now.a.old)
+      × (now.moved ≤ now.i)
+      × (now.a.new ≡ now.args.a.new)
+      × (now.b.new ≡ now.args.b.new)
+      × updated now.args.a.old now.args.b.old now.a.old now.b.old now.blue.now now.grey.now now.k
+          now.i
+      × (now.moved ≡ moves now.blue.now now.grey.now now.k now.i)
+      × ((j : ℕ)
+          → now.i ≤ j
+          → (get_or now.a.old j false ≡ get_or now.args.a.old j false)
+            × (get_or now.b.old j false ≡ get_or now.args.b.old j false));
+  loop-i-measure = λ now. length now.a - now.i;
+}

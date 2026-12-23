@@ -12,7 +12,7 @@ import modal
 from toolchain import ARCHIVE, ARCHIVE_URL, BAZEL, BAZEL_VERSION, COMPILER, REVISION
 
 HERE = Path(__file__).resolve().parent
-SWEEP = "0b274f68d5d28ce079332ced90c0dadac69f64a8869e172849193c618e2e50b4"
+SWEEP = "9698c3e18ea5aa584138734d39f878e368d135911578a5eb7a06ad717a61f9ab"
 app = modal.App("peapods-rattle-pilot", include_source=False)
 cache = modal.Volume.from_name("peapods-rattle-3237c14-pilot", create_if_missing=True)
 image = (
@@ -72,13 +72,22 @@ def run(files: dict[str, bytes], mode: str):
 
 @app.local_entrypoint()
 def main(mode: str = "probe", out: str = ""):
-    if mode not in ("probe", "contracts", "sweep", "wolff", "smoke", "bench", "cold"):
+    if mode not in (
+        "probe",
+        "contracts",
+        "sweep",
+        "wolff",
+        "cmr",
+        "smoke",
+        "bench",
+        "cold",
+    ):
         raise ValueError(mode)
     files = {"driver.py": (HERE / "driver.py").read_bytes()}
     if mode == "cold":
         for name in ("kernel.rs", "BUILD.bazel"):
             files[name] = (HERE / name).read_bytes()
-    if mode in ("contracts", "sweep", "wolff"):
+    if mode in ("contracts", "sweep", "wolff", "cmr"):
         for src in (HERE / mode).rglob("*"):
             if src.is_file() and src.suffix in {".rt", ".antt", ".bazel"}:
                 files[str(src.relative_to(HERE))] = src.read_bytes()

@@ -2,8 +2,9 @@
 
 This experiment asks whether the sequential, unit-coupling Ising sweep can
 keep its speed and produce a smaller standalone executable on x86-64 Linux.
-The only change to the simulator is a Rust optimization in the four-system
-square loop. Rattle stays outside the Cargo workspace and release pipeline.
+The timed Rust optimization is in the four-system square loop. Follow-up
+checks also found [three simulator bugs](#rust-regressions).
+Rattle stays outside the Cargo workspace and release pipeline.
 
 **Decision.** Keep the Rust change. [Tuning the Rattle loop](#rattle-follow-up)
 cut its elapsed time by 12–30%. The executable was 53% smaller than Rust's,
@@ -259,6 +260,34 @@ bond draws. The production DFS samples lazily. Their memberships matched
 for every 3×3 mask and seed with the same active edges. The timing and
 size tables above cover single-spin sweeps only.
 
+## A two-replica CMR move
+
+The [CMR program and proof](cmr/README.md) follow the lazy search used by
+Peapods. Both masks, final spins, moved-site count and generator state
+match a reference that performs the blue flip before the second search.
+The proof also relates the actual output to a fixed-colouring balance
+identity when the integer cutoffs are compatible. An exact transition
+matrix test explores the distinction between matching the traversal and
+preserving balance. An independent replay checks 5,000 moves against the
+production traversal code.
+
+## Rust regressions
+
+Code review and failing Rust tests uncovered three issues while building
+the CMR comparison. The timings above predate these corrections.
+
+- [Splitting a simulation](../../spin-sim/src/simulation/mod.rs) between
+  an RMC step and a CMR update lost a deferred snapshot. With statistics
+  off, this could change the graph algorithm and the final spins. Pending
+  snapshots now survive the call boundary with the same interval.
+- At J = T = 2⁻¹²⁶, a [cluster activation rate](../../spin-sim/src/clusters/utils.rs)
+  overflowed before multiplication by J. The seeded regression opened
+  512 of 512 blue bonds instead of the 501 observed at J = T = 1. The
+  sampler widens the division when the single-precision rate overflows.
+- At T = 2⁻¹²⁷, the [generic sweep](../../spin-sim/src/mcmc/sweep.rs)
+  multiplied a zero field by infinity. Metropolis flipped zero of 16 spins
+  instead of all 16. The fallback moves the factor of two onto the field.
+
 ## What the experiment compares
 
 [The adapter](production.rs.in) runs the actual `single_spin_sweep` in an isolated
@@ -326,6 +355,7 @@ modal run experiments/rattle/modal_pilot.py --mode probe --out tmp/rattle-pilot/
 modal run experiments/rattle/modal_pilot.py --mode contracts --out tmp/rattle-pilot/contracts.json
 modal run experiments/rattle/modal_pilot.py --mode sweep --out tmp/rattle-pilot/proved.json
 modal run experiments/rattle/modal_pilot.py --mode wolff --out tmp/rattle-pilot/wolff.json
+modal run experiments/rattle/modal_pilot.py --mode cmr --out tmp/rattle-pilot/cmr.json
 modal run experiments/rattle/modal_pilot.py --mode smoke --out tmp/rattle-pilot/smoke.json
 modal run experiments/rattle/modal_pilot.py --mode bench --out tmp/rattle-pilot/bench.json
 ```

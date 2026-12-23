@@ -1,0 +1,229 @@
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleIntegers.Integer use ltb_ℤ, negative_part, pos, positive_part, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌
+from native.Bool use eqb, ltb
+from native.List use get_or, length, set
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- Directions are down, up, right, left. Each pair of endpoints reads the
+-- same forward bond. At each site the vertical slot precedes the horizontal.
+abbrev pub dest : ℕ → ℕ → ℕ → ℕ → ℕ
+dest w n i d = cond (eqb d 0) (cond (ltb (i + w) n) (i + w) (i + w - n)) (
+    cond (eqb d 1) (cond (ltb i w) (i + n - w) (i - w)) (
+      cond (eqb d 2) (cond (eqb (i % w + 1) w) (i + 1 - w) (i + 1))
+        (cond (eqb (i % w) 0) (i + w - 1) (i - 1))))
+
+abbrev pub slot : ℕ → ℕ → ℕ → ℕ → ℕ
+slot w n i d = 2 * cond (eqb (d % 2) 0) i (dest w n i d) + d / 2
+
+abbrev pub marked : List ℕ → ℕ → Type 0
+marked m i = 0 < get_or m i 0
+
+abbrev pub count : List ℕ → ℕ → ℕ
+count m zero = 0
+count m (suc i) = count m i + cond (eqb (get_or m i 0) 0) 0 1
+
+abbrev pub bump : ℕ → ℕ
+bump x = (x + 11400714819323198485) % 2 ^ 64
+
+abbrev pub mix : ℕ → ℕ
+mix x =
+    let y = bump x in
+    let z = bit_xor y (y / 2 ^ 30) * 13787848793156543929 % 2 ^ 64 in
+    let v = bit_xor z (z / 2 ^ 27) * 10723151780598845931 % 2 ^ 64 in bit_xor v (v / 2 ^ 31)
+
+abbrev pub seeded : ℕ → ℕ → List ℕ
+seeded root system =
+    let a = mix (bit_xor (bit_xor root 6028375832625253231) (mix system)) in
+    [ mix a ] ++ [ mix (bump a) ] ++ [ mix (bump (bump a)) ] ++ [ mix (bump (bump (bump a))) ]
+
+abbrev pub uniform : List ℕ → ℤ
+uniform state =
+    let v = (get_or state 1 0 * 5) % 2 ^ 64 in
+    let rot = (v * 2 ^ 7 + v / 2 ^ 57) % 2 ^ 64 in pos ((rot * 9 % 2 ^ 64) / 4)
+
+abbrev pub advance : List ℕ → List ℕ
+advance state =
+    let a = get_or state 0 0 in
+    let b = get_or state 1 0 in
+    let c = bit_xor (get_or state 2 0) a in
+    let d = bit_xor (get_or state 3 0) b in
+    bit_xor a d
+    ∷ bit_xor b c
+    ∷ bit_xor c (b * 2 ^ 17 % 2 ^ 64)
+    ∷ ((d * 2 ^ 45 + d / 2 ^ 19) % 2 ^ 64)
+    ∷ []
+
+abbrev pub skip : List ℕ → ℕ → List ℕ
+skip rng zero = rng
+skip rng (suc k) = advance (skip rng k)
+
+-- 0 skips the edge, 1 draws a blue bond, 2 draws a red bond.
+abbrev pub sat : Bool → Bool → ℤ → Bool
+sat p q j =
+    cond (ltb 0 (positive_part j)) (cond p q (not q))
+      (cond (ltb 0 (negative_part j)) (cond p (not q) q) false)
+
+abbrev pub colour : Bool → Bool → Bool → Bool → ℕ
+colour grey inside x y =
+    cond x (cond y (cond grey (cond inside 0 1) 1) (cond grey 2 0)) (cond y (cond grey 2 0) 0)
+
+abbrev pub live : List ℕ → ℕ → Bool
+live m i = ltb 0 (get_or m i 0)
+
+abbrev pub seed_at : Bool → List ℕ → ℕ → ℕ → Bool
+seed_at grey blue seed i = cond grey (live blue i) (eqb i seed)
+
+abbrev pub toggle : Bool → Bool → Bool
+toggle x f = cond f (not x) x
+
+abbrev pub eligible : List Bool → List Bool → List ℤ → List ℕ → Bool → ℕ → ℕ → ℕ → ℕ
+eligible a b bonds blue grey i j edge =
+    let z = get_or bonds edge (pos 0) in
+    let first = cond grey (live blue i) false in
+    let last = cond grey (live blue j) false in
+    colour grey (live blue i)
+      (sat (toggle (get_or a i false) first) (toggle (get_or a j false) last) z)
+      (sat (toggle (get_or b i false) first) (toggle (get_or b j false) last) z)
+
+abbrev pub valid : List ℕ → ℕ → ℕ → Type 0
+valid s n top = (i : ℕ) → i < top → get_or s i 0 < n
+
+abbrev pub retains : List ℕ → List ℕ → ℕ → Type 0
+retains old m n = (i : ℕ) → i < n → marked old i → marked m i
+
+-- The reference state stores membership, stack, height, RNG and words spent.
+abbrev pub State : Type 0
+State = List ℕ × List ℕ × ℕ × List ℕ × ℕ
+
+abbrev pub init : List ℕ → List ℕ → List ℕ → Bool → List ℕ → ℕ → ℕ → State
+init m s g grey blue seed zero = (m, s, 0, g, 0)
+init m s g grey blue seed (suc i) =
+    let z = init m s g grey blue seed i in
+    cond (seed_at grey blue seed i) (set z.0 i 1, set z.1 z.2 i, z.2 + 1, g, 0)
+      (set z.0 i 0, z.1, z.2, g, 0)
+
+abbrev pub choice : ℕ → ℤ → ℤ → List ℕ → Bool
+choice c pb pr g = cond (eqb c 0) false (ltb_ℤ (uniform g) (cond (eqb c 1) pb pr))
+
+abbrev pub inspect : State → ℕ → ℕ → ℤ → ℤ → State
+inspect z j code pb pr =
+    let g = cond (eqb code 0) z.3 (advance z.3) in
+    let u = z.4 + cond (eqb code 0) 0 1 in
+    cond (choice code pb pr z.3) (set z.0 j 1, set z.1 z.2 j, z.2 + 1, g, u) (z.0, z.1, z.2, g, u)
+
+-- Scan each popped site's four incident bonds in Peapods order.
+abbrev pub scan :
+    List Bool → List Bool → List ℤ → List ℕ → Bool → ℕ → ℕ → ℤ → ℤ → ℕ → State → ℕ → State
+scan a b bonds blue grey w n pb pr i z zero = z
+scan a b bonds blue grey w n pb pr i z (suc d) =
+    let q = scan a b bonds blue grey w n pb pr i z d in
+    let j = dest w n i d in
+    inspect q j (cond (live q.0 j) 0 (eligible a b bonds blue grey i j (slot w n i d))) pb pr
+
+-- Keep four successive inspect calls opaque when composing pops.
+unfoldable pub neighbours :
+    List Bool → List Bool → List ℤ → List ℕ → Bool → ℕ → ℕ → ℤ → ℤ → ℕ → State → State
+neighbours a b bonds blue grey w n pb pr i z = scan a b bonds blue grey w n pb pr i z 4
+
+abbrev pub run : List Bool → List Bool → List ℤ → List ℕ → Bool → ℕ → ℕ → ℤ → ℤ → State → ℕ → State
+run a b bonds blue grey w n pb pr z zero = z
+run a b bonds blue grey w n pb pr z (suc k) =
+    let q = run a b bonds blue grey w n pb pr z k in
+    let t = q.2 - 1 in
+    cond (eqb q.2 0) q
+      (neighbours a b bonds blue grey w n pb pr (get_or q.1 t 0) (q.0, q.1, t, q.3, q.4))
+
+abbrev pub phase :
+    List Bool
+    → List Bool
+    → List ℤ
+    → List ℕ
+    → Bool
+    → ℕ
+    → ℕ
+    → ℤ
+    → ℤ
+    → List ℕ
+    → List ℕ
+    → List ℕ
+    → ℕ
+    → State
+phase a b bonds blue grey w n pb pr m s g seed =
+    run a b bonds blue grey w n pb pr (init m s g grey blue seed n) n
+
+abbrev pub action : Bool → Bool → ℕ → Bool → Bool → Bool × Bool
+action x y k blue grey = (toggle (toggle x blue) (cond grey (not (eqb k 2)) false),
+    toggle (toggle y blue) (cond grey (not (eqb k 1)) false))
+
+-- When grey includes blue, a double flip cancels exactly on blue sites
+-- for k = 3. For k = 1 or 2 every grey site moves.
+abbrev pub moves : List ℕ → List ℕ → ℕ → ℕ → ℕ
+moves blue grey k zero = 0
+moves blue grey k (suc i) =
+    moves blue grey k i
+    + cond (live grey i) (cond (live blue i) (cond (eqb k 3) 0 1) 1) (cond (live blue i) 1 0)
+
+abbrev pub updated :
+    List Bool → List Bool → List Bool → List Bool → List ℕ → List ℕ → ℕ → ℕ → Type 0
+updated a b x y blue grey k n =
+    (i : ℕ)
+    → i < n
+    → (get_or x i false, get_or y i false)
+      ≡ action (get_or a i false) (get_or b i false) k (live blue i) (live grey i)
+
+-- Fixed colouring of the full graph, separate from lazy DFS. A label is
+-- 0 (closed), 1 (blue) or 2 (red). The level counts satisfied replicas.
+unfoldable pub level : Bool → Bool → Bool → Bool → ℤ → ℕ
+level a b x y j = cond (sat a x j) (cond (sat b y j) 2 1) (cond (sat b y j) 1 0)
+
+abbrev pub mass : ℕ → ℕ → ℕ → ℕ → ℕ
+mass d p r t = cond (eqb t 2) d (cond (eqb t 1) (d - r) (d - p))
+
+abbrev pub ways : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+ways d p r t c =
+    let blue = cond (eqb t 2) p 0 in
+    let red = cond (eqb t 1) r 0 in cond (eqb c 0) (d - blue - red) (cond (eqb c 1) blue red)
+
+abbrev pub admissible : ℕ → Bool → Bool → Bool → Bool → Type 0
+admissible c b g u v = (c ≤ 2) × (c ≡ 1 → b ≡ u) × (0 < c → g ≡ v)
+
+-- Each edge records its endpoints, signed coupling and colour.
+abbrev pub Edges : Type 0
+Edges = List (ℕ × ℕ × ℤ × ℕ)
+
+abbrev pub legal : List ℕ → List ℕ → ℕ → Edges → Type 0
+legal b g n [] = n ≡ n
+legal b g n (e ∷ es) =
+    (e.0 < n)
+    × (e.1 < n)
+    × admissible e.3 (live b e.0) (live g e.0) (live b e.1) (live g e.1)
+    × legal b g n es
+
+abbrev pub status : List Bool → List Bool → (ℕ × ℕ × ℤ × ℕ) → ℕ
+status a b e =
+    level (get_or a e.0 false) (get_or b e.0 false) (get_or a e.1 false) (get_or b e.1 false) e.2
+
+abbrev pub weight : List Bool → List Bool → ℕ → ℕ → ℕ → Edges → ℕ
+weight a b d p r [] = 1
+weight a b d p r (e ∷ es) = weight a b d p r es * mass d p r (status a b e)
+
+abbrev pub multiplicity : List Bool → List Bool → ℕ → ℕ → ℕ → Edges → ℕ
+multiplicity a b d p r [] = 1
+multiplicity a b d p r (e ∷ es) = multiplicity a b d p r es * ways d p r (status a b e) e.3
+
+-- Specialize the colouring identity to the actual move and draw scale.
+abbrev pub flux :
+    List Bool → List Bool → List Bool → List Bool → List ℕ → List ℕ → ℕ → ℤ → ℤ → Type 0
+flux a b x y u g n pb pr =
+    let d : ℕ = 2 ^ 62 in
+    (p r : ℕ)
+    → pb ≡ pos p
+    → pr ≡ pos r
+    → p ≤ d
+    → r ≤ d
+    → (d - r) * (d - r) ≡ d * (d - p)
+    → (es : Edges) → legal u g n es
+    → weight a b d p r es * multiplicity a b d p r es
+      ≡ weight x y d p r es * multiplicity x y d p r es

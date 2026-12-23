@@ -1,0 +1,401 @@
+//! Two-replica CMR, using the lazy Wolff traversal on a periodic 2D lattice.
+
+ghost { from native.List use get_or };
+ghost { from native.Bool use eqb };
+
+// Return the destination and the slot of the forward bond to test.
+#[total]
+fn edge(w: usize, n: usize, i: usize, d: usize) -> (usize, usize)
+    requires width { 3 ≤ w }
+    requires rows { w + w + w ≤ n }
+    requires size { n ≤ 16777216 }
+    requires rectangular { n % w ≡ 0 }
+    requires site { i < n }
+    requires direction { d < 4 }
+    ensures vertex { result.0 ≡ specs.dest w n i d }
+    ensures bond { result.1 ≡ specs.slot w n i d }
+    ensures valid { (result.0 < n) × (result.1 < 2 * n) }
+{
+    let x = i % w;
+    let j = if d == 0 {
+        if i + w < n { i + w } else { i + w - n }
+    } else if d == 1 {
+        if i < w { i + n - w } else { i - w }
+    } else if d == 2 {
+        if x + 1 == w { i + 1 - w } else { i + 1 }
+    } else {
+        if x == 0 { i + w - 1 } else { i - 1 }
+    };
+    let source = if d % 2 == 0 { i } else { j };
+    (j, 2 * source + d / 2)
+}
+
+// Peapods derives a separate stream for each system before expanding the seed.
+#[total]
+fn splitmix64(mut value: u64) -> u64
+    ensures mixed { result ≡ specs.mix value }
+{
+    value = value.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut mixed = value;
+    mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    mixed ^ (mixed >> 31)
+}
+
+#[total]
+pub fn stream(root: u64, system: u64) -> [u64; 4]
+    ensures state { result ≡ specs.seeded root system }
+{
+    let a = splitmix64(root ^ 0x53A9_17E1_4C2D_8B6F ^ splitmix64(system));
+    let b = a.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let c = b.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let d = c.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    [splitmix64(a), splitmix64(b), splitmix64(c), splitmix64(d)]
+}
+
+#[total]
+#[inline]
+fn draw(rng: &mut [u64; 4]) -> i64
+    ensures value { result ≡ specs.uniform rng.old }
+    ensures state { rng.new ≡ specs.advance rng.old }
+    ensures range { (pos 0 ≤ℤ result) × (result <ℤ pos 4611686018427387904) }
+{
+    let [a, b, c, d] = *rng;
+    let result = b.wrapping_mul(5).rotate_left(7).wrapping_mul(9);
+    let c = c ^ a;
+    let d = d ^ b;
+    *rng = [a ^ d, b ^ c, c ^ b.wrapping_shl(17), d.rotate_left(45)];
+    (result >> 2) as i64
+}
+
+#[total]
+fn satisfied(x: bool, y: bool, j: i8) -> bool
+    ensures signed { result ≡ specs.sat x y j }
+{
+    j != 0 && ((x == y) == (j > 0))
+}
+
+// Delay both blue flips until the final write. Only the single-satisfaction
+// test is used across the blue boundary, and flipping both preserves it.
+#[total]
+fn classify(x: bool, y: bool, grey: bool, inside: bool) -> u8
+    ensures rule { result ≡ specs.colour grey inside x y }
+{
+    if grey && x != y {
+        return 2;
+    }
+    if x && y && !(grey && inside) { 1 } else { 0 }
+}
+
+#[total]
+fn sample(c: u8, pb: i64, pr: i64, rng: &mut [u64; 4]) -> (bool, usize)
+    ensures taken { result.0 ≡ specs.choice c pb pr rng.old }
+    ensures words { result.1 ≡ cond (eqb c 0) 0 1 }
+    ensures next { rng.new ≡ cond (eqb c 0) rng.old (specs.advance rng.old) }
+{
+    if c == 0 {
+        return (false, 0);
+    }
+    let threshold = if c == 1 { pb } else { pr };
+    (draw(rng) < threshold, 1)
+}
+
+#[total]
+fn start(
+    n: usize,
+    seed: usize,
+    second: bool,
+    blue: &[usize],
+    m: &mut [usize],
+    s: &mut [usize],
+    rng: &[u64; 4],
+) -> usize
+    requires root { seed < n }
+    requires source { length blue.now ≡ n }
+    requires marks { length m.old ≡ n }
+    requires stack { length s.old ≡ n }
+    ensures state { (m.new, s.new, result, rng.now, 0) ≡ specs.init m.old s.old rng.now second blue.now seed n }
+    ensures total { specs.count m.new n ≡ result }
+    ensures bound { result ≤ n }
+    ensures valid { specs.valid s.new n result }
+    ensures seeds { (j : ℕ) → j < n → specs.live m.new j ≡ specs.seed_at second blue.now seed j }
+{
+    let mut i = 0;
+    let mut t = 0;
+    while i < n {
+        let include = if second { blue[i] != 0 } else { i == seed };
+        if include {
+            s[t] = i;
+            t += 1;
+            m[i] = 1;
+        } else {
+            m[i] = 0;
+        }
+        i += 1;
+    }
+    t
+}
+
+// Explore a single incident bond. Top + done is the number of discovered
+// sites. A fresh mark therefore guarantees a free stack entry.
+#[total]
+fn visit(
+    n: usize,
+    j: usize,
+    code: u8,
+    pb: i64,
+    pr: i64,
+    done: usize,
+    m: &mut [usize],
+    s: &mut [usize],
+    t: usize,
+    rng: &mut [u64; 4],
+    used: usize,
+) -> (usize, usize)
+    requires size { n ≤ 16777216 }
+    requires site { j < n }
+    requires marks { length m.old ≡ n }
+    requires stack { length s.old ≡ n }
+    requires total { specs.count m.old n ≡ t + done }
+    requires valid { specs.valid s.old n t }
+    requires room { used ≤ 4 * n }
+    ensures state { (m.new, s.new, result.0, rng.new, result.1) ≡ specs.inspect (m.old, s.old, t, rng.old, used) j (cond (specs.live m.old j) 0 code) pb pr }
+    ensures sum { specs.count m.new n ≡ result.0 + done }
+    ensures valid { specs.valid s.new n result.0 }
+    ensures keep { specs.retains m.old m.new n }
+    ensures words { result.1 ≤ used + 1 }
+    ensures jump { rng.new ≡ specs.skip rng.old (result.1 - used) }
+    ensures monotone { used ≤ result.1 }
+{
+    let c = if m[j] == 0 { code } else { 0 };
+    let (take, spent) = sample(c, pb, pr, rng);
+    if take {
+        s[t] = j;
+        m[j] = 1;
+        return (t + 1, used + spent);
+    }
+    (t, used + spent)
+}
+
+#[total]
+fn scan(
+    w: usize,
+    n: usize,
+    i: usize,
+    a: &[bool],
+    b: &[bool],
+    bonds: &[i8],
+    pb: i64,
+    pr: i64,
+    blue: &[usize],
+    second: bool,
+    done: usize,
+    m: &mut [usize],
+    s: &mut [usize],
+    mut t: usize,
+    rng: &mut [u64; 4],
+    mut used: usize,
+) -> (usize, usize)
+    requires width { 3 ≤ w }
+    requires rows { w + w + w ≤ n }
+    requires size { n ≤ 16777216 }
+    requires rectangular { n % w ≡ 0 }
+    requires site { i < n }
+    requires pair { (length a.now ≡ n) × (length b.now ≡ n) }
+    requires edges { length bonds.now ≡ 2 * n }
+    requires source { length blue.now ≡ n }
+    requires marks { length m.old ≡ n }
+    requires stack { length s.old ≡ n }
+    requires total { specs.count m.old n ≡ t + done }
+    requires valid { specs.valid s.old n t }
+    requires covered { second ≡ true → specs.retains blue.now m.old n }
+    requires room { used + 4 ≤ 4 * n }
+    ensures state { (m.new, s.new, result.0, rng.new, result.1) ≡ specs.neighbours a.now b.now bonds.now blue.now second w n pb pr i (m.old, s.old, t, rng.old, used) }
+    ensures sum { specs.count m.new n ≡ result.0 + done }
+    ensures valid { specs.valid s.new n result.0 }
+    ensures keep { specs.retains m.old m.new n }
+    ensures words { result.1 ≤ used + 4 }
+    ensures jump { rng.new ≡ specs.skip rng.old (result.1 - used) }
+    ensures monotone { used ≤ result.1 }
+{
+    let mut d = 0;
+    while d < 4 {
+        let (j, z) = edge(w, n, i, d);
+        let x = satisfied(a[i], a[j], bonds[z]);
+        let y = satisfied(b[i], b[j], bonds[z]);
+        let code = classify(x, y, second, blue[i] != 0);
+        prove! { second ≡ true → get_or m.old j 0 ≡ 0 → get_or blue.now j 0 ≡ 0 };
+        prove! { cond (specs.live m.old j) 0 code ≡ cond (specs.live m.old j) 0 (specs.eligible a.now b.now bonds.now blue.now second i j z) };
+        let (top, words) = visit(n, j, code, pb, pr, done, m, s, t, rng, used);
+        t = top;
+        used = words;
+        d += 1;
+    }
+    (t, used)
+}
+
+#[total]
+fn search(
+    w: usize,
+    n: usize,
+    seed: usize,
+    a: &[bool],
+    b: &[bool],
+    bonds: &[i8],
+    pb: i64,
+    pr: i64,
+    blue: &[usize],
+    second: bool,
+    m: &mut [usize],
+    s: &mut [usize],
+    rng: &mut [u64; 4],
+) -> usize
+    requires width { 3 ≤ w }
+    requires rows { w + w + w ≤ n }
+    requires size { n ≤ 16777216 }
+    requires rectangular { n % w ≡ 0 }
+    requires root { seed < n }
+    requires pair { (length a.now ≡ n) × (length b.now ≡ n) }
+    requires edges { length bonds.now ≡ 2 * n }
+    requires source { length blue.now ≡ n }
+    requires marks { length m.old ≡ n }
+    requires stack { length s.old ≡ n }
+    ensures state { (m.new, s.new, 0, rng.new, result) ≡ specs.phase a.now b.now bonds.now blue.now second w n pb pr m.old s.old rng.old seed }
+    ensures contains { (j : ℕ) → j < n → specs.seed_at second blue.now seed j ≡ true → specs.marked m.new j }
+    ensures jump { rng.new ≡ specs.skip rng.old result }
+    ensures bound { result ≤ 4 * n }
+{
+    let mut t = start(n, seed, second, blue, m, s, rng);
+    let mut used = 0;
+    let mut k = 0;
+    while k < n {
+        if t > 0 {
+            t -= 1;
+            let i = s[t];
+            prove! { i ≡ get_or s.old t 0 };
+            let (top, words) = scan(
+                w,
+                n,
+                i,
+                a,
+                b,
+                bonds,
+                pb,
+                pr,
+                blue,
+                second,
+                k + 1,
+                m,
+                s,
+                t,
+                rng,
+                used,
+            );
+            t = top;
+            used = words;
+        }
+        k += 1;
+    }
+    used
+}
+
+#[total]
+fn apply(a: &mut [bool], b: &mut [bool], blue: &[usize], grey: &[usize], k: u8) -> usize
+    requires pair { length b.old ≡ length a.old }
+    requires first { length blue.now ≡ length a.old }
+    requires second { length grey.now ≡ length a.old }
+    requires choice { (0 < k) × (k ≤ 3) }
+    ensures spins { specs.updated a.old b.old a.new b.new blue.now grey.now k (length a.old) }
+    ensures bounded { result ≤ length a.old }
+    ensures tally { result ≡ specs.moves blue.now grey.now k (length a.old) }
+{
+    let mut i = 0;
+    let mut moved = 0;
+    while i < a.len() {
+        let mut mask = if blue[i] != 0 { 3u8 } else { 0 };
+        if grey[i] != 0 {
+            mask ^= k;
+        }
+        if mask & 1 != 0 {
+            a[i] = !a[i];
+        }
+        if mask & 2 != 0 {
+            b[i] = !b[i];
+        }
+        if mask != 0 {
+            moved += 1;
+        }
+        i += 1;
+    }
+    moved
+}
+
+#[total]
+pub fn cmr(
+    w: usize,
+    n: usize,
+    seed: usize,
+    a: &mut [bool],
+    b: &mut [bool],
+    bonds: &[i8],
+    pb: i64,
+    pr: i64,
+    k: u8,
+    rng: &mut [u64; 4],
+    blue: &mut [usize],
+    grey: &mut [usize],
+    stack: &mut [usize],
+) -> (usize, usize, usize)
+    requires width { 3 ≤ w }
+    requires rows { w + w + w ≤ n }
+    requires size { n ≤ 16777216 }
+    requires rectangular { n % w ≡ 0 }
+    requires root { seed < n }
+    requires pair { (length a.old ≡ n) × (length b.old ≡ n) }
+    requires edges { length bonds.now ≡ 2 * n }
+    requires marks { (length blue.old ≡ n) × (length grey.old ≡ n) }
+    requires capacity { length stack.old ≡ n }
+    requires choice { (0 < k) × (k ≤ 3) }
+    ensures counts { (result.0 ≤ 4 * n) × (result.1 ≤ 4 * n) × (result.2 ≤ n) }
+    ensures seed_blue { specs.marked blue.new seed }
+    ensures nested { specs.retains blue.new grey.new n }
+    ensures first { let z = specs.phase a.old b.old bonds.now grey.old false w n pb pr blue.old stack.old rng.old seed in (blue.new ≡ z.0) × (result.0 ≡ z.4) }
+    ensures second { let z = specs.phase a.old b.old bonds.now grey.old false w n pb pr blue.old stack.old rng.old seed in (grey.new, stack.new, 0, rng.new, result.1) ≡ specs.phase a.old b.old bonds.now z.0 true w n pb pr grey.old z.1 z.3 seed }
+    ensures words { rng.new ≡ specs.skip rng.old (result.0 + result.1) }
+    ensures spins { specs.updated a.old b.old a.new b.new blue.new grey.new k n }
+    ensures tally { result.2 ≡ specs.moves blue.new grey.new k n }
+    ensures flux { specs.flux a.old b.old a.new b.new blue.new grey.new n pb pr }
+{
+    let first = search(
+        w, n, seed, a, b, bonds, pb, pr, grey, false, blue, stack, rng,
+    );
+    let second = search(
+        w, n, seed, a, b, bonds, pb, pr, blue, true, grey, stack, rng,
+    );
+    let moved = apply(a, b, blue, grey, k);
+    (first, second, moved)
+}
+
+fn main() -> u8 {
+    let mut a = [true; 9];
+    let mut b = [true; 9];
+    b[1] = false;
+    b[2] = false;
+    let mut j = [0i8; 18];
+    j[0] = 1;
+    j[1] = 1;
+    j[3] = 1;
+    j[7] = -1;
+    let mut blue = [0usize; 9];
+    let mut grey = [0usize; 9];
+    let mut s = [0usize; 9];
+    let mut g = stream(42, 3);
+    let d = 4611686018427387904i64;
+    let (x, y, m) = cmr(
+        3, 9, 0, &mut a, &mut b, &j, d, d, 3, &mut g, &mut blue, &mut grey, &mut s,
+    );
+    if x != 1 || y != 2 || m != 2 || grey[2] == 0 || grey[4] != 0 {
+        return 1;
+    }
+    0
+}

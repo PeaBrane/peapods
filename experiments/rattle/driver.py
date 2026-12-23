@@ -162,6 +162,50 @@ def checked_wolff():
     )
 
 
+def checked_cmr():
+    controls = {
+        "red_only_extension": (
+            "x && y && !(grey && inside)",
+            "x && y && !grey",
+            "returns-clause-rule",
+        ),
+        "resampled_blue": (
+            "x && y && !(grey && inside)",
+            "x && y",
+            "returns-clause-rule",
+        ),
+        "inclusive_threshold": (
+            "draw(rng) < threshold",
+            "draw(rng) <= threshold",
+            "returns-clause-taken",
+        ),
+        "spent_on_skip": (
+            "return (false, 0);",
+            "draw(rng); return (false, 0);",
+            "returns-then-c-eq0-clause-next",
+        ),
+        "wrong_stack_end": ("let i = s[t];", "let i = s[0];", "search-claim-0"),
+        "uncancelled_flip": ("mask ^= k;", "mask |= k;", "apply.loop-i "),
+        "counted_cancelled_move": (
+            "if mask != 0 {",
+            "if grey[i] != 0 {",
+            "apply.loop-i ",
+        ),
+        "wrong_red_measure": (
+            "let red = cond (eqb t 1) r 0",
+            "let red = cond (eqb t 1) p 0",
+            "closed_factor d p r t bp br relation",
+        ),
+    }
+    return checked_program(
+        "cmr",
+        "cmr",
+        controls,
+        spec_cases={"wrong_red_measure"},
+        proof_cases={"wrong_red_measure"},
+    )
+
+
 def checked_program(package, name, controls, *, spec_cases=(), proof_cases=()):
     target = f"//pilot/{package}:{name}"
     elapsed = build(target)
@@ -368,6 +412,8 @@ def main(mode):
         return checked_sweep()
     if mode == "wolff":
         return checked_wolff()
+    if mode == "cmr":
+        return checked_cmr()
     return compare(mode)
 
 
