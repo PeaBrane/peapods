@@ -8,6 +8,11 @@ use std::ops::Add;
 trait Coupling: Copy + Send + Sync {
     type Field: Copy + Default + Add<Output = Self::Field>;
     fn term(spin: i8, coupling: Self) -> Self::Field;
+
+    #[inline]
+    fn square_term<const K: usize>(spin: i8, coupling: Self) -> Self::Field {
+        Self::term(spin, coupling)
+    }
 }
 
 impl Coupling for f32 {
@@ -23,6 +28,17 @@ impl Coupling for i8 {
     #[inline]
     fn term(spin: i8, coupling: i8) -> i32 {
         i32::from(spin * coupling)
+    }
+
+    #[inline]
+    fn square_term<const K: usize>(spin: i8, coupling: i8) -> i32 {
+        // Widening before the multiply helps the four-way square loop on
+        // x86-64, but costs throughput in the cubic loop.
+        if K == 4 {
+            i32::from(spin) * i32::from(coupling)
+        } else {
+            Self::term(spin, coupling)
+        }
     }
 }
 
@@ -86,10 +102,10 @@ fn sweep_sites<C: Coupling, St, const K: usize>(
                 for state in states.iter_mut() {
                     let s = spins(state);
                     let mut h = C::Field::default();
-                    h = h + C::term(s[down * width + x], bonds[i][0]);
-                    h = h + C::term(s[up * width + x], bonds[up * width + x][0]);
-                    h = h + C::term(s[row + right], bonds[i][1]);
-                    h = h + C::term(s[row + left], bonds[row + left][1]);
+                    h = h + C::square_term::<K>(s[down * width + x], bonds[i][0]);
+                    h = h + C::square_term::<K>(s[up * width + x], bonds[up * width + x][0]);
+                    h = h + C::square_term::<K>(s[row + right], bonds[i][1]);
+                    h = h + C::square_term::<K>(s[row + left], bonds[row + left][1]);
                     attempt(state, i, h);
                 }
             }
@@ -604,16 +620,15 @@ mod tests {
                 _ => 1.0,
             })
             .collect();
-        let temperatures = [0.7, 2.0, 5.0];
-        let system_ids = [2, 0, 1];
-        let initial_spins: Vec<i8> = (0..3 * n_spins)
+        // Exercise one full interleaved group and the three-system tail.
+        let temperatures = [0.7, 2.0, 5.0, 1.25, 0.5, 2.27, 4.0];
+        let system_ids = [2, 0, 1, 6, 3, 5, 4];
+        let initial_spins: Vec<i8> = (0..temperatures.len() * n_spins)
             .map(|i| if i % 5 == 0 { -1 } else { 1 })
             .collect();
-        let initial_rngs = [
-            Xoshiro256StarStar::seed_from_u64(71),
-            Xoshiro256StarStar::seed_from_u64(72),
-            Xoshiro256StarStar::seed_from_u64(73),
-        ];
+        let initial_rngs: Vec<_> = (0..temperatures.len())
+            .map(|i| Xoshiro256StarStar::seed_from_u64(71 + i as u64))
+            .collect();
         let lookup =
             UnitCouplingLookup::new(&couplings, &temperatures, lattice.n_neighbors, acceptance)
                 .unwrap();
