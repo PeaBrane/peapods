@@ -280,9 +280,6 @@ fn run_sweep_loop_impl(
         vec![]
     };
 
-    // A snapshot waits for the next overlap call that publishes a graph.
-    let mut snapshot_due = false;
-
     let snapshot_interval = if realization_idx == 0 {
         config
             .overlap_cluster
@@ -291,6 +288,11 @@ fn run_sweep_loop_impl(
     } else {
         None
     };
+    // A due snapshot can cross a call boundary when RMC ran at its tick.
+    // Disabling snapshots or changing the interval cancels an old request.
+    if real.schedule.pending_snapshot != snapshot_interval {
+        real.schedule.pending_snapshot = None;
+    }
     let n_pair_slots = n_temps * n_pairs;
     let mut snap_buf: Vec<Vec<u32>> = if snapshot_interval.is_some() {
         (0..n_pair_slots)
@@ -395,7 +397,9 @@ fn run_sweep_loop_impl(
     driver::run_sweeps(config, interrupted, on_sweep, first_sweep, |step| {
         let sweep_id = step.index;
         let record = step.record;
-        snapshot_due |= record && snapshot_interval.is_some_and(|si| step.clock.is_multiple_of(si));
+        if record && snapshot_interval.is_some_and(|si| step.clock.is_multiple_of(si)) {
+            real.schedule.pending_snapshot = snapshot_interval;
+        }
         if let Some(acceptance) = acceptance {
             // Track only if the deltas can be consumed before a cluster move
             // invalidates them anyway.
@@ -630,8 +634,8 @@ fn run_sweep_loop_impl(
 
                 let is_rmc = *mode == OverlapClusterBuildMode::Rmc;
                 // Replica Monte Carlo builds no overlap graph to publish.
-                let take_snapshot = snapshot_due && !is_rmc;
-                snapshot_due &= !take_snapshot;
+                let take_snapshot =
+                    record && !is_rmc && real.schedule.pending_snapshot.take().is_some();
 
                 let is_cmr = matches!(mode, crate::config::OverlapClusterBuildMode::Cmr);
 
@@ -1567,6 +1571,69 @@ mod tests {
                 .sum::<u64>(),
             lattice.n_spins as u64
         );
+    }
+
+    #[test]
+    fn cmr_blue_is_invariant_under_power_of_two_rescaling() {
+        let lattice = Lattice::new(vec![16, 16]);
+        let mut config = plain_config(1);
+        config.sweep_mode = SweepMode::None;
+        config.overlap_cluster = Some(OverlapClusterConfig {
+            interval: 1,
+            modes: vec![OverlapClusterBuildMode::Cmr],
+            cluster_mode: ClusterMode::Sw,
+            action: ClusterAction::Observe,
+            collect_stats: true,
+            snapshot_interval: None,
+            max_temperature: None,
+        });
+        let density = |scale| {
+            let couplings = vec![scale; lattice.n_spins * lattice.n_neighbors];
+            let mut real = Realization::new(&lattice, couplings, &[scale], 2, 23);
+            real.spins.fill(1);
+            let stats = run(&lattice, &mut real, 2, &config);
+            stats.per_disorder_cluster_observations[0]
+                .cmr_blue
+                .as_ref()
+                .unwrap()
+                .active_bond_density[0]
+        };
+        // J/T = 1 in both cases, even though 4/T can exceed f32::MAX.
+        assert_eq!(density(f32::MIN_POSITIVE), density(1.0));
+    }
+
+    #[test]
+    fn cmr_snapshot_due_on_rmc_survives_split() {
+        let lattice = Lattice::new(vec![4, 4]);
+        let new = || {
+            let bonds = vec![1.0; lattice.n_spins * lattice.n_neighbors];
+            Realization::new(&lattice, bonds, &[1.0, 2.0], 2, 23)
+        };
+        let mut config = plain_config(2);
+        config.overlap_cluster = Some(OverlapClusterConfig {
+            interval: 1,
+            modes: vec![OverlapClusterBuildMode::Rmc, OverlapClusterBuildMode::Cmr],
+            cluster_mode: ClusterMode::Wolff,
+            action: ClusterAction::Update,
+            collect_stats: false,
+            snapshot_interval: Some(2),
+            max_temperature: None,
+        });
+        let mut whole = new();
+        let expected = run(&lattice, &mut whole, 2, &config).cluster_snapshots;
+        assert_eq!(expected.len(), 1);
+        assert!(expected[0].blue_ids.is_some());
+
+        let mut split = new();
+        config.n_sweeps = 1;
+        assert!(run(&lattice, &mut split, 2, &config)
+            .cluster_snapshots
+            .is_empty());
+        let actual = run(&lattice, &mut split, 2, &config).cluster_snapshots;
+        assert_eq!(split.spins, whole.spins);
+        assert_eq!(actual.len(), 1);
+        assert_eq!(actual[0].blue_ids, expected[0].blue_ids);
+        assert_eq!(actual[0].cluster_ids, expected[0].cluster_ids);
     }
 
     #[test]

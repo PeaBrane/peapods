@@ -19,8 +19,15 @@ pub(crate) struct BondSampler {
 
 impl BondSampler {
     #[inline]
-    pub(crate) fn new(rate: f32) -> Self {
-        let neg_rate = -f64::from(rate);
+    pub(crate) fn new(factor: f32, temperature: f32) -> Self {
+        // Preserve the usual f32 thresholds. A finite 1/T does not imply a
+        // finite 4/T, even when the product with a small coupling is modest.
+        let rate = factor / temperature;
+        let neg_rate = if rate.is_finite() {
+            -f64::from(rate)
+        } else {
+            -f64::from(factor) / f64::from(temperature)
+        };
         Self {
             neg_rate,
             unit: Self::general_threshold(neg_rate, 1.0),

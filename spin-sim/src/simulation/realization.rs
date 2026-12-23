@@ -26,6 +26,8 @@ pub(crate) struct ScheduleState {
     pub sweeps: usize,
     /// Overlap events so far, which selects the next of several build modes.
     pub overlap_calls: usize,
+    /// Snapshot interval whose last tick is waiting for a graph-producing move.
+    pub pending_snapshot: Option<usize>,
 }
 
 pub(super) struct PtState {

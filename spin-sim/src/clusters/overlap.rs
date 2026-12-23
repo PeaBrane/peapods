@@ -631,7 +631,7 @@ fn jorg_step(
         let (t, g, systems) = tasks.group(task_idx);
         let slot = t * n_pairs + g;
         let rng = rngs.at(slot);
-        let jorg_bond = BondSampler::new(4.0 / temperatures[t]);
+        let jorg_bond = BondSampler::new(4.0, temperatures[t]);
         let sp_ptr = sp as *mut i8;
         // ΔE / 4J of swapping the pairs at one endpoint of an active-active bond.
         let aligned = |i: usize, j: usize| -> i32 {
@@ -814,8 +814,8 @@ fn cmr_step(
         let slot = t * n_pairs + g;
         let rng = rngs.at(slot);
         // Blue bonds use 1 - r^2 and red bonds 1 - r, with r = exp(-2|J|/T).
-        let blue_bond = BondSampler::new(4.0 / temperatures[t]);
-        let red_bond = BondSampler::new(2.0 / temperatures[t]);
+        let blue_bond = BondSampler::new(4.0, temperatures[t]);
+        let red_bond = BondSampler::new(2.0, temperatures[t]);
         let base_a = systems[0] * n_spins;
         let base_b = systems[1] * n_spins;
         let sp_ptr = sp as *mut i8;

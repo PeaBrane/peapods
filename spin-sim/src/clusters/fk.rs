@@ -235,7 +235,7 @@ impl Embedding for IsingEmbedding {
     type Axis = ();
     fn axis(_: &mut Xoshiro256StarStar) {}
     fn bond_at(t: f32) -> impl Fn(i8, i8, f32, &(), &mut Xoshiro256StarStar) -> bool {
-        let sampler = BondSampler::new(2.0 / t);
+        let sampler = BondSampler::new(2.0, t);
         move |a, b, j, _, rng| {
             let interaction = f32::from(a * b) * j;
             interaction > 0.0 && sampler.sample(interaction, rng)
