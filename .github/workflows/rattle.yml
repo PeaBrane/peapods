@@ -1,0 +1,45 @@
+name: Rattle parity
+
+on:
+  push:
+    branches: [main]
+    paths: &inputs
+      - .github/workflows/rattle.yml
+      - Cargo.toml
+      - Cargo.lock
+      - spin-sim/Cargo.toml
+      - spin-sim/src/**
+      - experiments/rattle/**
+      - '!experiments/rattle/**/*.md'
+  pull_request:
+    paths: *inputs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rattle-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  parity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      RUSTUP_TOOLCHAIN: "1.90.0"
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Prepare Rust and Python
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target x86_64-unknown-linux-musl --no-self-update
+          python3 -m venv --without-pip .venv
+
+      - name: Scalar and Rust replays
+        run: .venv/bin/python -B -m unittest discover -s experiments/rattle -v
+
+      - name: Compare checked Rattle, same-source Rust and production spin-sim
+        run: .venv/bin/python -B -u experiments/rattle/ci.py

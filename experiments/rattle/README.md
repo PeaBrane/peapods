@@ -335,6 +335,27 @@ equilibrium bias or the reversibility of a deterministic sweep.
 * Keep the broader functional verification gate separate. Proof of the local
   specifications alone cannot pass it.
 
+## Continuous checks
+
+The [Rattle parity workflow](../../.github/workflows/rattle.yml) runs on
+changes to the pilot, Rust simulator or build inputs. On x86-64 Linux,
+[`ci.py`](ci.py) checks the flip, seeded sweep, Wolff and CMR programs
+and executes their examples. It compares the published binaries with the
+checker verdicts, including for the timed kernel.
+
+The timed kernel, rustc on the same source and a production Rust adapter
+must agree on 576 trajectory prefixes, 72 gauge transformations, a strict
+cutoff case and 120 seeded prefixes. The seeded checks also compare four
+native starts. Separate unit tests cover the cluster replays and exact
+small transition matrices. These jobs use GitHub runners without Modal
+credentials. Timing and mutation checks stay in the manual pilot.
+
+To run the workflow locally, use x86-64 Linux with AVX2, Rust 1.90.0 with
+the musl target, Python 3.11 or later, Git, curl, tar and zstd. Run the
+unit tests below followed by `.venv/bin/python -B -u experiments/rattle/ci.py`.
+The script downloads the pinned toolchain into a temporary directory and
+runs Bazel in batch mode.
+
 ## Reproduction
 
 From the repository root, with an existing Modal profile and enough credit,
