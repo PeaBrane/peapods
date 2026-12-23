@@ -337,7 +337,8 @@ fn unit_group<const K: usize, O: DeltaSink>(
 struct GenericState<'a> {
     spins: &'a mut [i8],
     rng: Xoshiro256StarStar,
-    beta2: f32,
+    rate: f32,
+    gain_scale: f32,
 }
 
 #[inline(always)]
@@ -348,10 +349,21 @@ fn generic_group<const K: usize, O>(
     slots: &mut [Slot<'_, O>],
 ) {
     let slots: &mut [Slot<'_, O>; K] = slots.try_into().unwrap();
-    let mut states = slots.each_mut().map(|slot| GenericState {
-        beta2: 2.0 / slot.temp,
-        spins: &mut *slot.spins,
-        rng: slot.rng.clone(),
+    let mut states = slots.each_mut().map(|slot| {
+        // With a finite 1/T, 2/T can still overflow. Move the factor of
+        // two onto the gain in that case so a zero field stays zero.
+        let beta2 = 2.0 / slot.temp;
+        let (rate, gain_scale) = if beta2.is_finite() {
+            (beta2, 1.0)
+        } else {
+            (1.0 / slot.temp, 2.0)
+        };
+        GenericState {
+            rate,
+            gain_scale,
+            spins: &mut *slot.spins,
+            rng: slot.rng.clone(),
+        }
     });
     sweep_sites(
         lattice,
@@ -360,7 +372,7 @@ fn generic_group<const K: usize, O>(
         |state| &mut *state.spins,
         |state, i, h| {
             let gain = -(state.spins[i] as f32) * h;
-            let accept = acceptance.accepts(&mut state.rng, gain, state.beta2);
+            let accept = acceptance.accepts(&mut state.rng, gain * state.gain_scale, state.rate);
             flip_if(state.spins, i, accept);
         },
     );
@@ -561,6 +573,34 @@ mod tests {
                 specialized_rngs.iter_mut().zip(generic_rngs.iter_mut())
             {
                 assert_eq!(specialized_rng.next_u64(), generic_rng.next_u64());
+            }
+        }
+    }
+
+    #[test]
+    fn generic_sweep_handles_finite_inverse_when_twice_it_overflows() {
+        let lattice = Lattice::new(vec![4, 4]);
+        let tiny = f32::MIN_POSITIVE / 2.0;
+        assert!((1.0 / tiny).is_finite());
+        for rule in [Acceptance::Metropolis, Acceptance::Gibbs] {
+            for coupling in [0.0, 0.125] {
+                let run = |scale| {
+                    let mut spins = vec![1; lattice.n_spins];
+                    let bonds = vec![coupling * scale; 2 * lattice.n_spins];
+                    let mut rngs = [Xoshiro256StarStar::seed_from_u64(42)];
+                    sweep(
+                        &lattice,
+                        &mut spins,
+                        &bonds,
+                        &[scale],
+                        &[0],
+                        &mut rngs,
+                        rule,
+                        None,
+                    );
+                    (spins, rngs[0].next_u64())
+                };
+                assert_eq!(run(tiny), run(1.0), "{rule:?}, coupling={coupling}");
             }
         }
     }

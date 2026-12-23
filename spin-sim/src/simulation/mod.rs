@@ -1599,7 +1599,9 @@ mod tests {
                 .active_bond_density[0]
         };
         // J/T = 1 in both cases, even though 4/T can exceed f32::MAX.
-        assert_eq!(density(f32::MIN_POSITIVE), density(1.0));
+        let ordinary = density(1.0);
+        assert!(ordinary < 1.0);
+        assert_eq!(density(f32::MIN_POSITIVE), ordinary);
     }
 
     #[test]
@@ -1631,6 +1633,7 @@ mod tests {
             .is_empty());
         let actual = run(&lattice, &mut split, 2, &config).cluster_snapshots;
         assert_eq!(split.spins, whole.spins);
+        assert_eq!(split.pair_rngs, whole.pair_rngs);
         assert_eq!(actual.len(), 1);
         assert_eq!(actual[0].blue_ids, expected[0].blue_ids);
         assert_eq!(actual[0].cluster_ids, expected[0].cluster_ids);
