@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -11,7 +12,7 @@ import time
 from pathlib import Path
 
 
-def build(target, *, reject_at=None):
+def build(target, *, reject_at=None, proof_error=False):
     start = time.monotonic()
     result = subprocess.run(
         [
@@ -37,6 +38,16 @@ def build(target, *, reject_at=None):
             for line in log.splitlines()
             if line.strip().startswith("goal ")
         ]
+        if proof_error:
+            # A hand-written proof fails at its source line rather than at
+            # an automatically generated goal. Require a tactic failure there.
+            goals = [
+                line.strip()
+                for block in log.split("error: ")[1:]
+                if "grind" in block.splitlines()[0] and "/proofs/Lib.antt:" in block
+                for line in block.splitlines()
+                if re.match(r"^\s*\d+ \|", line)
+            ]
         if result.returncode != 1 or not any(reject_at in line for line in goals):
             print(log[-2500:])
             raise RuntimeError(f"Expected rejection at {reject_at!r}, got {goals!r}")
@@ -73,13 +84,6 @@ def contracts():
 
 
 def checked_sweep():
-    target = "//pilot/sweep:periodic"
-    elapsed = build(target)
-    binary = Path("bazel-bin/pilot/sweep/periodic")
-    subprocess.run([binary], check=True, timeout=15)
-    digest = hashlib.sha256(binary.read_bytes()).hexdigest()
-    src = Path("pilot/sweep/src/main.rt")
-    source = src.read_text()
     controls = {
         "cached_across_seam": (
             "if x == 0 { s[left] } else { previous }",
@@ -92,18 +96,95 @@ def checked_sweep():
             "draws[i] <= row[(4",
             "check_sweep-claim-1 ",
         ),
+        "wrong_rotation": (
+            "d.rotate_left(45)",
+            "d.rotate_left(44)",
+            "rng.new ≡ specs.advance rng.old",
+        ),
+        "cached_across_prepared_seam": (
+            "if j > i { s[j] } else { previous }",
+            "previous",
+            "cached_field-claim-0 ",
+        ),
+        "missing_gibbs_denominator": (
+            "if gibbs { one + weight } else { one }",
+            "one",
+            "result ≡ specs.cutoff weight uphill gibbs",
+        ),
     }
+    return checked_program("sweep", "periodic", controls)
+
+
+def checked_wolff():
+    controls = {
+        "backward_bond": (
+            "let source = if d % 2 == 0 { i } else { j };",
+            "let source = i;",
+            "result.1 ≡ specs.slot w n i d",
+        ),
+        "duplicate_discovery": (
+            "if a[b] && m[j] == 0 {",
+            "if a[b] && m[j] != 0 {",
+            "let free : get_or l.m j 0 ≡ 0",
+        ),
+        "missed_flip": (
+            "if m[i] == 0 { old } else { !old }",
+            "if m[i] == 0 { old } else { old }",
+            "flip.loop-i ",
+        ),
+        "bond_tie": (
+            "draw(rng) < threshold;",
+            "draw(rng) <= threshold;",
+            "activate.loop-k ",
+        ),
+        "half_boundary_energy": (
+            "de += 2 * value(",
+            "de += 1 * value(",
+            "change-claim-1 ",
+        ),
+        "seed_bias": (
+            "if x >= range - range % bound",
+            "if x > range - range % bound",
+            "returns-clause-selected",
+        ),
+        "wrong_draw_count": (
+            "cond live accepted (2 ^ 62 - accepted)",
+            "cond live accepted (2 ^ 62)",
+            "draw_interval e p x bound ok",
+        ),
+    }
+    return checked_program(
+        "wolff",
+        "wolff",
+        controls,
+        spec_cases={"wrong_draw_count"},
+        proof_cases={"duplicate_discovery", "wrong_draw_count"},
+    )
+
+
+def checked_program(package, name, controls, *, spec_cases=(), proof_cases=()):
+    target = f"//pilot/{package}:{name}"
+    elapsed = build(target)
+    binary = Path("bazel-bin/pilot") / package / name
+    subprocess.run([binary], check=True, timeout=15)
+    digest = hashlib.sha256(binary.read_bytes()).hexdigest()
     rejected = {}
-    try:
-        for name, (old, new, goal) in controls.items():
-            if source.count(old) != 1:
-                raise RuntimeError(f"Expected one mutation site for {name}")
+    for case, (old, new, goal) in controls.items():
+        src = (
+            Path("pilot")
+            / package
+            / ("specs/Lib.antt" if case in spec_cases else "src/main.rt")
+        )
+        source = src.read_text()
+        if source.count(old) != 1:
+            raise RuntimeError(f"Expected one mutation site for {case}")
+        try:
             src.write_text(source.replace(old, new))
-            print("Checking", name, flush=True)
-            build(target, reject_at=goal)
-            rejected[name] = goal.strip()
-    finally:
-        src.write_text(source)
+            print("Checking", case, flush=True)
+            build(target, reject_at=goal, proof_error=case in proof_cases)
+            rejected[case] = goal.strip()
+        finally:
+            src.write_text(source)
     return {"build_s": elapsed, "sha256": digest, "rejected": rejected}
 
 
@@ -238,6 +319,7 @@ def compare(mode):
             "--release",
             "--bin",
             "production",
+            *(["--bin", "initial"] if mode == "smoke" else []),
             "-p",
             "spin-sim",
         ],
@@ -252,6 +334,10 @@ def compare(mode):
     )
     production = root / "target/release/production"
     result = check(rust, rattle, production, original, mode == "bench")
+    if mode == "smoke":
+        from compare import seeded_parity
+
+        result["seeded"] = seeded_parity(rust, rattle, production)
     result["original"] = artifact(original)
     result["production_sha256"] = hashlib.sha256(production.read_bytes()).hexdigest()
     return {
@@ -280,6 +366,8 @@ def main(mode):
         return contracts()
     if mode == "sweep":
         return checked_sweep()
+    if mode == "wolff":
+        return checked_wolff()
     return compare(mode)
 
 

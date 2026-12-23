@@ -1,0 +1,332 @@
+from RattleGenerated.Prelude use ThisTarget, inl, inr
+mod proofs ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use with_elements
+use Rattle.wolff.crate.needs as needs
+from Rattle.wolff.specs use
+    Events, advance, boundary, component, count, crosses, dest, energy, hits, indexed, interaction,
+    legal, mag, marked, mass, multiplicity, pair, paths, reflected, skip, slot, sound, spin, tip,
+    turn, ways, weight
+from RattleIntegers.Integer use ltb_ℤ, pos, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌
+from RattleIntegers.Proofs.Integer use integers
+from native.Bool use eqb, ltb
+from native.List use get_or, get_or-set-ne, get_or-set_same, length, set
+from native.Nat use
+    add-mod_right, mod-add-mod, mod-eq_of_lt, mod-le, mod-lt, mul-add, mul_assoc, mul_comm
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+pub count_le : (m : List ℕ) (n : ℕ) → count m n ≤ n
+count_le m zero = omega
+count_le m (suc n) = grind (count_le m n)
+
+pub count_free : (m : List ℕ) (n i : ℕ) → i < n → get_or m i 0 ≡ 0 → count m n < n
+count_free m zero i hi hz = omega
+count_free m (suc n) i hi hz =
+    let prev : i < n → count m n < n = λ p. count_free m n i p hz in grind (count_le m n)
+
+pub count_set : (m : List ℕ) (n i v : ℕ)
+    → i < length m
+    → get_or m i 0 ≡ 0
+    → 0 < v
+    → count (set m i v) n ≡ count m n + cond (ltb i n) 1 0
+count_set m zero i v ok empty posv = grind_qf
+count_set m (suc n) i v ok empty posv =
+    let ih = count_set m n i v ok empty posv in grind (get_or-set_same, get_or-set-ne)
+
+pub add_index : (m q : List ℕ) (n t j : ℕ)
+    → length m ≡ n
+    → length q ≡ n
+    → indexed m q n t
+    → j < n
+    → get_or m j 0 ≡ 0
+    → indexed (set m j (t + 1)) (set q t j) n (t + 1)
+add_index m q n t j lm lq before ok free =
+    let space : t < n = grind (count_free m n j ok free) in
+    (grind (count_set m n j (t + 1) omega free omega),
+      λ k hk. grind (before.1 k, get_or-set_same, get_or-set-ne),
+      λ i hi h. grind (before.2 i hi, get_or-set_same, get_or-set-ne))
+
+pub push_sound : (a : List Bool) (w n seed : ℕ) (m : List ℕ) (i d t : ℕ)
+    → sound a w n seed m
+    → i < n
+    → marked m i
+    → d < 4
+    → get_or a (slot w n i d) false ≡ true
+    → sound a w n seed (set m (dest w n i d) (t + 1))
+push_sound a w n seed m i d t prior hi parent hd edge p reach j hj found =
+    let ip = prior p reach i hi parent in
+    let jp = reach.1 i d hi hd ip edge in grind (get_or-set-ne, prior p reach j hj)
+
+pub zero_count : (m : List ℕ) (n : ℕ) → ((i : ℕ) → i < n → get_or m i 0 ≡ 0) → count m n ≡ 0
+zero_count m zero f = refl
+zero_count m (suc n) f = let ih = zero_count m n λ i p. f i omega in grind (f n omega)
+
+pub clear-returns-clause-none {𝓁} : needs.clear-returns-clause-none-goal {𝓁}
+clear-returns-clause-none k = zero_count _ _ λ j h. grind (k.loop-i.invariant.2 j)
+
+pub grow-loop-c-init {𝓁} : needs.grow-loop-c-init-goal {𝓁}
+grow-loop-c-init k =
+    let m = k.borrow-clear.new in
+    let a = k.args in
+    let empty = k.clear.ensures.empty in
+    let start : indexed m a.q.old a.n 0 = (grind_qf, λ j h. omega, λ i hi p. grind (empty i)) in
+    (omega, omega, omega, refl, refl, grind get_or-set_same,
+      add_index m a.q.old a.n 0 a.seed grind_qf k.requires.capacity start k.requires.root
+        (empty a.seed omega),
+      λ p hp i hi h. grind (get_or-set-ne, empty i), λ x d hd h active. omega)
+
+pub grow-in_bounds-q-3 {𝓁} : needs.grow-in_bounds-q-3-goal {𝓁}
+grow-in_bounds-q-3 k =
+    let step =
+      count_free k.loop-c.m k.args.n k.edge-j.result.0 k.edge-j.ensures.valid.0
+        (grind with_elements) in
+    grind with_elements
+
+-- The old queue prefix stays fixed in both branches. For a fresh site,
+-- transfer reachability from its parent before assigning the new rank.
+pub grow-loop-c-preserved {𝓁} : needs.grow-loop-c-preserved-goal {𝓁}
+grow-loop-c-preserved k =
+    let a = k.args in
+    let l = k.loop-c in
+    let inv = l.invariant in
+    let i = k.element-q-2.value in
+    let d = l.c % 4 in
+    let j = k.edge-j.result.0 in
+    let found = inv.6.1 (l.c / 4) omega in
+    let hi : i < a.n = grind with_elements in
+    let parent : marked l.m i = grind with_elements in
+    let hj = k.edge-j.ensures.valid.0 in
+    elim k.after-if-a.branch [
+      | inl way ↦
+          let free : get_or l.m j 0 ≡ 0 = grind with_elements in
+          let space = count_free l.m a.n j hj free in
+          let on : get_or a.a.now (slot a.w a.n i d) false ≡ true = grind with_elements in
+          let next = push_sound a.a.now a.w a.n a.seed l.m i d l.t inv.7 hi parent omega on in
+          let idx =
+            add_index l.m l.q a.n l.t j (grind with_elements) (grind with_elements) inv.6 hj free in
+          rw (way.m-is, way.q-is, way.t-is, way.t.is, k.c.is) (omega, grind_qf, omega, refl, refl,
+              grind (get_or-set_same, get_or-set-ne), idx, rw k.edge-j.ensures.vertex next,
+              λ x y hy hxy active.
+                grind (with_elements, get_or-set_same, get_or-set-ne, inv.8 x y hy))
+      | inr way ↦
+          rw (way.m-is, way.q-is, way.t-is, k.c.is) (omega, inv.1, inv.2, refl, refl, inv.5, inv.6,
+              inv.7, λ x y hy hxy active. grind (with_elements, inv.8 x y hy))
+    ]
+
+pub pair_change : (p q : Bool) (x y : ℕ) (j : ℤ)
+    → pair p q j -ℤ pair (turn p x) (turn q y) j ≡ cond (crosses x y) (pos 2 *ℤ pair p q j) (pos 0)
+unfolding pair
+pair_change p q x y j = grind integers
+
+pub energy_next : (s : List Bool) (j : List ℤ) (w n k : ℕ)
+    → energy s j w n (k + 1) ≡ energy s j w n k -ℤ interaction s j w n k
+energy_next s j w n k = rw (show_step k) refl
+  where
+    show_step : (i : ℕ) → i + 1 ≡ suc i
+    show_step i = omega
+
+pub cut_next : (s : List Bool) (j : List ℤ) (m : List ℕ) (w n k : ℕ)
+    → boundary s j m w n (k + 1)
+      ≡ boundary s j m w n k
+        +ℤ cond
+            (crosses (get_or m (k / 2) 0) (get_or m (tip w n k) 0))
+            (pos 2 *ℤ interaction s j w n k)
+            (pos 0)
+cut_next s j m w n k = rw (show_step k) refl
+  where
+    show_step : (i : ℕ) → i + 1 ≡ suc i
+    show_step i = omega
+
+pub cut_delta : (s u : List Bool) (j : List ℤ) (m : List ℕ) (w n k : ℕ)
+    → reflected s u m n
+    → k / 2 < n
+    → tip w n k < n
+    → boundary s j m w n k ≡ energy u j w n k -ℤ energy s j w n k
+    → boundary s j m w n (k + 1) ≡ energy u j w n (k + 1) -ℤ energy s j w n (k + 1)
+cut_delta s u j m w n k flips source target prev =
+    let x = k / 2 in
+    let y = tip w n k in
+    let delta =
+      pair_change (get_or s x false) (get_or s y false) (get_or m x 0) (get_or m y 0)
+        (get_or j k (pos 0)) in
+    rw (energy_next, energy_next, cut_next, prev, flips x source, flips y target, ← delta)
+      (grind integers)
+
+pub value-returns-then-j-eq0-clause-exact {𝓁} : needs.value-returns-then-j-eq0-clause-exact-goal {𝓁}
+unfolding pair
+value-returns-then-j-eq0-clause-exact k = grind integers
+
+pub value-returns-clause-exact {𝓁} : needs.value-returns-clause-exact-goal {𝓁}
+unfolding pair
+value-returns-clause-exact k = grind integers
+
+pub change-prove-3 {𝓁} : needs.change-prove-3-goal {𝓁}
+change-prove-3 k =
+    let a = k.args in
+    let l = k.loop-k in
+    let prev = l.invariant in
+    rw k.prove-2 (
+      cut_delta a.s.now a.u.now a.bonds.now a.m.now a.w a.n l.k k.requires.flips omega grind_qf
+        (rw (← prev.3) prev.4))
+
+pub mag_step : (s : List Bool) (i : ℕ) → mag s (i + 1) ≡ mag s i +ℤ spin (get_or s i false)
+mag_step s i = rw (show_step i) refl
+  where
+    show_step : (i : ℕ) → i + 1 ≡ suc i
+    show_step i = omega
+
+pub mag_prefix : (s : List Bool) (i n : ℕ) (b : Bool) → n ≤ i → mag (set s i b) n ≡ mag s n
+mag_prefix s i zero b h = refl
+mag_prefix s i (suc n) b h = grind (mag_prefix s i n b omega, get_or-set-ne)
+
+pub skip_next : (g : List ℕ) (k : ℕ) → skip g (k + 1) ≡ advance (skip g k)
+skip_next g k = rw (show_step k) refl
+  where
+    show_step : (i : ℕ) → i + 1 ≡ suc i
+    show_step i = omega
+
+pub ruleset default_tactic =
+    (with_elements, get_or-set_same, get_or-set-ne, cut_next, mag_step, mag_prefix, skip_next)
+
+pub wrap : (k w : ℕ) → 3 ≤ w → (k + 1) % w ≡ cond (eqb (k % w + 1) w) 0 (k % w + 1)
+wrap k w big =
+    let bound = mod-lt k {m = w} omega in
+    rw (← mod-add-mod k w 1) (grind (mod-eq_of_lt, add-mod_right))
+
+pub inverse : (i j w n : ℕ) → 3 ≤ w → dest w n i 2 ≡ j → dest w n j 3 ≡ i
+inverse i j w n big step =
+    let next = wrap i w big in
+    let plus = add-mod_right j w in let rem = mod-le i w in let bd = mod-lt i {m = w} omega in grind
+
+pub endpoints : (w n k : ℕ)
+    → 3 ≤ w
+    → w + w + w ≤ n
+    → n % w ≡ 0
+    → k < 2 * n
+    → (tip w n k < n) × (dest w n (tip w n k) (2 * (k % 2) + 1) ≡ k / 2)
+endpoints w n k big rows rect ok =
+    let i = k / 2 in
+    let plus = wrap i w big in
+    let rem = mod-le i w in (grind, grind (inverse i (tip w n k) w n big))
+
+-- Both orientations of edge k look up slot k. Closure in both
+-- directions rules out an active bond crossing the cluster boundary.
+pub no_cut : (a : List Bool) (w n seed : ℕ) (m : List ℕ) (k : ℕ)
+    → 3 ≤ w
+    → w + w + w ≤ n
+    → n % w ≡ 0
+    → k < 2 * n
+    → component a w n seed m
+    → get_or a k false ≡ true
+    → crosses (get_or m (k / 2) 0) (get_or m (tip w n k) 0) ≡ false
+no_cut a w n seed m k big rows rect ok cluster live =
+    let x = k / 2 in
+    let y = tip w n k in
+    let d = 2 * (k % 2) in
+    let ends = endpoints w n k big rows rect ok in
+    let go = cluster.0.1 x d omega omega in
+    let back = cluster.0.1 y (d + 1) ends.0 omega in
+    let f : slot w n x d ≡ k = grind in let b : slot w n y (d + 1) ≡ k = grind in grind_qf
+
+pub separate : (a b c d : ℕ) → a * b * (c * d) ≡ a * c * (b * d)
+separate a b c d = rw (mul_assoc, ← mul_assoc b, mul_comm b c, mul_assoc c, ← mul_assoc a) refl
+
+pub local_balance : (x y : Bool) (j : ℤ) (r t p : ℕ) (live : Bool)
+    → (live ≡ true → crosses r t ≡ false)
+    → mass (pair x y j) p * ways (pair x y j) p live
+      ≡ mass (pair (turn x r) (turn y t) j) p * ways (pair (turn x r) (turn y t) j) p live
+unfolding pair
+local_balance x y j r t p live uncut =
+    let reorder = mul_comm (2 ^ 62 - p) (2 ^ 62) in grind integers
+
+-- No hypothesis on how the mask was generated. Every fixed seed and mask
+-- has the same equilibrium weight times draw count in the reverse move.
+pub balance : (s u : List Bool) (j : List ℤ) (w n seed p : ℕ) (a : List Bool) (m : List ℕ) (k : ℕ)
+    → 3 ≤ w
+    → w + w + w ≤ n
+    → n % w ≡ 0
+    → k ≤ 2 * n
+    → component a w n seed m
+    → reflected s u m n
+    → weight s j w n p k * multiplicity s j w n p a k
+      ≡ weight u j w n p k * multiplicity u j w n p a k
+balance s u j w n seed p a m zero big rows rect ok cluster flips = refl
+balance s u j w n seed p a m (suc k) big rows rect ok cluster flips =
+    let ih = balance s u j w n seed p a m k big rows rect omega cluster flips in
+    let x = k / 2 in
+    let y = tip w n k in
+    let ends = endpoints w n k big rows rect omega in
+    let same =
+      local_balance (get_or s x false) (get_or s y false) (get_or j k (pos 0)) (get_or m x 0)
+        (get_or m y 0) p (get_or a k false) (no_cut a w n seed m k big rows rect omega cluster) in
+    rw (separate, ih, same, ← flips x omega, ← flips y ends.0, ← separate) refl
+
+pub same_component : (a : List Bool) (w n seed : ℕ) (m r : List ℕ)
+    → component a w n seed m
+    → component a w n seed r
+    → (i : ℕ) → i < n
+    → ltb 0 (get_or m i 0) ≡ ltb 0 (get_or r i 0)
+same_component a w n seed m r first second i hi =
+    let f = first.1 (λ k. ltb 0 (get_or r k 0)) second.0 i hi in
+    let b = second.1 (λ k. ltb 0 (get_or m k 0)) first.0 i hi in grind_qf
+
+pub involution : (a s u : List Bool) (w n seed : ℕ) (m r : List ℕ)
+    → component a w n seed m
+    → component a w n seed r
+    → reflected s u m n
+    → reflected u s r n
+involution a s u w n seed m r first second flips i hi =
+    let same = same_component a w n seed m r first second i hi in grind (flips i hi)
+
+pub wolff-returns-clause-flux {𝓁} : needs.wolff-returns-clause-flux-goal {𝓁}
+wolff-returns-clause-flux k =
+    let a = k.args in
+    let flips : reflected a.s.now k.borrow-flip.new k.borrow-grow-2.new a.n =
+      rw (← k.requires.spins) k.flip-dm.ensures.sites in
+    rw (k.end-a, k.end-u)
+      (balance a.s.now k.borrow-flip.new a.bonds.now a.w a.n a.seed a.threshold
+        k.borrow-activate.new k.borrow-grow-2.new (2 * a.n) k.requires.width k.requires.rows
+        k.requires.rectangular omega k.grow-t.ensures.exact flips)
+
+pub hits_go : (s u : List Bool) (m : List ℕ) (n : ℕ) → hits s u m n ≡ true → reflected s u m n
+hits_go s u m zero h i hi = grind_qf
+hits_go s u m (suc n) h i hi =
+    let prev : hits s u m n ≡ true = grind_qf in grind (hits_go s u m n prev i)
+
+pub hits_back : (s u : List Bool) (m : List ℕ) (n : ℕ) → hits s u m n ≡ hits u s m n
+hits_back s u m zero = refl
+hits_back s u m (suc n) = rw (hits_back s u m n) grind_qf
+
+-- Sum the common-mask identity only for events leading from s to u.
+-- The reverse indicator selects exactly the same terms.
+pub detailed_balance : (s u : List Bool) (j : List ℤ) (w n p : ℕ) (rs : Events)
+    → 3 ≤ w
+    → w + w + w ≤ n
+    → n % w ≡ 0
+    → legal w n rs
+    → weight s j w n p (2 * n) * paths s u j w n p rs
+      ≡ weight u j w n p (2 * n) * paths u s j w n p rs
+detailed_balance s u j w n p [] big rows rect valid = grind
+detailed_balance s u j w n p (r ∷ rs) big rows rect valid =
+    let ih = detailed_balance s u j w n p rs big rows rect valid.2 in
+    let same : hits s u r.2 n ≡ true
+        → weight s j w n p (2 * n) * multiplicity s j w n p r.1 (2 * n)
+          ≡ weight u j w n p (2 * n) * multiplicity u j w n p r.1 (2 * n) =
+      λ h.
+        balance s u j w n r.0 p r.1 r.2 (2 * n) big rows rect omega valid.1 (hits_go s u r.2 n h) in
+    rw (mul-add, mul-add, ih, ← hits_back s u r.2 n) grind
+
+pub hits_of_flip : (s u : List Bool) (m : List ℕ) (n : ℕ) → reflected s u m n → hits s u m n ≡ true
+hits_of_flip s u m zero h = refl
+hits_of_flip s u m (suc n) h = let ih = hits_of_flip s u m n λ i hi. h i omega in grind (h n omega)
+
+-- The accepted interval is [0, ways e p true). The other outcome gets
+-- exactly its complement in [0,2^62).
+pub draw_interval : (e : ℤ) (p x : ℕ)
+    → p ≤ 2 ^ 62
+    → x < 2 ^ 62
+    → (cond (ltb_ℤ (pos 0) e) (ltb_ℤ (pos x) (pos p)) false ≡ ltb x (ways e p true))
+      × (ways e p true + ways e p false ≡ 2 ^ 62)
+draw_interval e p x bound ok = grind integers

@@ -67,7 +67,12 @@ pub fn flip(spin: i8, field: i32, accepted: bool) -> Flip
             magnetization: -2 * (spin as i64),
         };
     }
-    Flip { spin, gain, interaction: 0, magnetization: 0 }
+    Flip {
+        spin,
+        gain,
+        interaction: 0,
+        magnetization: 0,
+    }
 }
 
 // The incident bond sum is s*h. Check the change by evaluating that sum
@@ -78,15 +83,24 @@ pub fn check_step(spin: i8, field: i32, accepted: bool) -> u8
     requires negatable { pos 0 -ℤ pos 2147483647 ≤ℤ field }
     ensures consistent { result ≡ 0 }
 {
-    let Flip { spin: new_spin, gain, interaction, magnetization } = flip(spin, field, accepted);
+    let Flip {
+        spin: new_spin,
+        gain,
+        interaction,
+        magnetization,
+    } = flip(spin, field, accepted);
     let h = field as i64;
     let before = if spin == 1 { h } else { -h };
     let after = if new_spin == 1 { h } else { -h };
     if interaction != after - before {
         return 1;
     }
-    let Flip { spin: reversed, gain: other_gain, interaction: other_e, magnetization: other_m }
-        = flip(-spin, -field, accepted);
+    let Flip {
+        spin: reversed,
+        gain: other_gain,
+        interaction: other_e,
+        magnetization: other_m,
+    } = flip(-spin, -field, accepted);
     if reversed != -new_spin || other_gain != gain {
         return 2;
     }
@@ -103,7 +117,12 @@ fn main() -> u8
     if check_axis(2, 3) != 0 {
         return 1;
     }
-    let Flip { spin, gain, interaction, magnetization } = flip(-1, 4, true);
+    let Flip {
+        spin,
+        gain,
+        interaction,
+        magnetization,
+    } = flip(-1, 4, true);
     if spin != 1 || gain != 4 || interaction != 8 || magnetization != 2 {
         return 2;
     }

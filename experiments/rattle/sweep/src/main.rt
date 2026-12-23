@@ -1,7 +1,7 @@
-//! One row-major sweep on a periodic rectangle. True is +1. Each site
+//! Row-major Ising sweeps on a periodic rectangle. True is +1. Each site
 //! stores its right and down bonds, whose signs encode -1, 0 or +1.
 
-ghost { from native.List use get_or };
+ghost { from native.List use get_or, set };
 
 #[total]
 fn spin(up: bool) -> i64
@@ -17,7 +17,9 @@ fn term(up: bool, j: i8) -> i64
     ensures exact { result ≡ specs.term up j }
     ensures range { (pos 0 -ℤ pos 1 ≤ℤ result) × (result ≤ℤ pos 1) }
 {
-    if j == 0 { return 0; }
+    if j == 0 {
+        return 0;
+    }
     if j > 0 { spin(up) } else { -spin(up) }
 }
 
@@ -58,8 +60,16 @@ fn totals(w: usize, h: usize, s: &[bool], right: &[i8], down: &[i8]) -> (i64, i6
 
 // Compare the cached left spin and direct reads at the same step of the scan.
 #[total]
-fn fields(w: usize, h: usize, i: usize, previous: bool, s: &[bool], reference: &[bool],
-          right: &[i8], down: &[i8]) -> (i64, i64)
+fn fields(
+    w: usize,
+    h: usize,
+    i: usize,
+    previous: bool,
+    s: &[bool],
+    reference: &[bool],
+    right: &[i8],
+    down: &[i8],
+) -> (i64, i64)
     requires width { 3 ≤ w }
     requires rows { w + w + w ≤ (w * h) }
     requires size { w * h ≤ 16777216 }
@@ -115,8 +125,16 @@ fn fields(w: usize, h: usize, i: usize, previous: bool, s: &[bool], reference: &
 
 // Visit identical initial states in lockstep. Only the candidate caches left.
 #[total]
-pub fn check_sweep(w: usize, h: usize, s: &mut [bool], reference: &mut [bool],
-                   right: &[i8], down: &[i8], draws: &[i64], row: &[i64]) -> (i64, i64)
+pub fn check_sweep(
+    w: usize,
+    h: usize,
+    s: &mut [bool],
+    reference: &mut [bool],
+    right: &[i8],
+    down: &[i8],
+    draws: &[i64],
+    row: &[i64],
+) -> (i64, i64)
     requires width { 3 ≤ w }
     requires height { 3 ≤ h }
     requires size { w * h ≤ 16777216 }
@@ -174,6 +192,342 @@ pub fn check_sweep(w: usize, h: usize, s: &mut [bool], reference: &mut [bool],
     (de, dm)
 }
 
+// Peapods derives a separate stream for each system before expanding the seed.
+#[total]
+fn splitmix64(mut value: u64) -> u64
+    ensures mixed { result ≡ specs.mix value }
+{
+    value = value.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut mixed = value;
+    mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    mixed ^ (mixed >> 31)
+}
+
+#[total]
+pub fn stream(root: u64, system: u64) -> [u64; 4]
+    ensures state { result ≡ specs.seeded root system }
+{
+    let a = splitmix64(root ^ 0x53A9_17E1_4C2D_8B6F ^ splitmix64(system));
+    let b = a.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let c = b.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let d = c.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    [splitmix64(a), splitmix64(b), splitmix64(c), splitmix64(d)]
+}
+
+#[total]
+#[inline]
+fn draw(rng: &mut [u64; 4]) -> i64
+    ensures value { result ≡ specs.uniform rng.old }
+    ensures state { rng.new ≡ specs.advance rng.old }
+    ensures range { (pos 0 ≤ℤ result) × (result <ℤ pos 4611686018427387904) }
+{
+    let [a, b, c, d] = *rng;
+    let result = b.wrapping_mul(5).rotate_left(7).wrapping_mul(9);
+    let c = c ^ a;
+    let d = d ^ b;
+    *rng = [a ^ d, b ^ c, c ^ b.wrapping_shl(17), d.rotate_left(45)];
+    (result >> 2) as i64
+}
+
+// q / 65536 is the finite input for exp(-2/T). Scale all four powers to 2^64.
+#[total]
+fn cutoff(weight: u128, uphill: bool, gibbs: bool) -> i64
+    requires weight_bound { weight ≤ 2 ^ 64 }
+    ensures exact { result ≡ specs.cutoff weight uphill gibbs }
+    ensures bounds { (pos 0 ≤ℤ result) × (result ≤ℤ pos 4611686018427387904) }
+{
+    let one = 1u128 << 64;
+    let top = if uphill { weight } else { one };
+    let bottom = if gibbs { one + weight } else { one };
+    ((top << 62) / bottom) as i64
+}
+
+#[total]
+pub fn thresholds(q: u32, gibbs: bool) -> [i64; 9]
+    requires unit { q ≤ 65536 }
+    ensures table { result ≡ specs.thresholds q gibbs }
+{
+    let p = q as u128;
+    let a = p * 281474976710656;
+    let b = p * p * 4294967296;
+    let c = p * p * p * 65536;
+    prove! { a ≤ 18446744073709551616 };
+    prove! { b ≤ 18446744073709551616 };
+    prove! { c ≤ 18446744073709551616 };
+    let square = p * p;
+    prove! { square ≤ 4294967296 };
+    let d = square * square;
+    prove! { d ≤ 18446744073709551616 };
+    [
+        cutoff(d, true, gibbs),
+        cutoff(c, true, gibbs),
+        cutoff(b, true, gibbs),
+        cutoff(a, true, gibbs),
+        cutoff(1u128 << 64, true, gibbs),
+        cutoff(a, false, gibbs),
+        cutoff(b, false, gibbs),
+        cutoff(c, false, gibbs),
+        cutoff(d, false, gibbs),
+    ]
+}
+
+#[total]
+#[inline]
+fn masked(up: bool, field: i32, accept: bool) -> (bool, i64, i64)
+    requires field_range { (pos 0 -ℤ pos 4 ≤ℤ field) × (field ≤ℤ pos 4) }
+    ensures spin_after { result.0 ≡ cond accept (not up) up }
+    ensures dh { result.1 ≡ pos 0 -ℤ (specs.spin result.0 -ℤ specs.spin up) *ℤ field }
+    ensures dm { result.2 ≡ specs.spin result.0 -ℤ specs.spin up }
+    ensures range_h { (pos 0 -ℤ pos 8 ≤ℤ result.1) × (result.1 ≤ℤ pos 8) }
+    ensures range_m { (pos 0 -ℤ pos 2 ≤ℤ result.2) × (result.2 ≤ℤ pos 2) }
+{
+    let spin = if up { 1i32 } else { -1 };
+    let gain = -spin * field;
+    let mask = -(accept as i32);
+    let amount = gain & mask;
+    prove! { amount ≡ cond accept gain (pos 0) };
+    let de = -2 * (amount as i64);
+    let dm = -(((2 * spin) & mask) as i64);
+    let updated = spin ^ (mask & -2);
+    (updated == 1, de, dm)
+}
+
+// rand 0.8's Standard<f32> takes the high bits. At 0.5 only the top bit matters.
+#[total]
+pub fn randomize(s: &mut [bool], rng: &mut [u64; 4])
+    ensures spins { s.new ≡ (specs.start s.old rng.old (length s.old)).0 }
+    ensures state { rng.new ≡ (specs.start s.old rng.old (length s.old)).1 }
+{
+    let mut i = 0;
+    while i < s.len() {
+        let value = draw(rng);
+        s[i] = value >= 2305843009213693952;
+        i += 1;
+    }
+}
+
+// Same four directions as Site<4> in the timed kernel.
+#[derive(Copy, Clone)]
+pub struct Site {
+    pub neighbor: [u32; 4],
+    pub coupling: [i8; 4],
+}
+
+#[total]
+fn stencil(w: usize, h: usize, i: usize, right: &[i8], down: &[i8]) -> Site
+    requires width { 3 ≤ w }
+    requires height { 3 ≤ h }
+    requires size { w * h ≤ 16777216 }
+    requires site { i < w * h }
+    requires horizontal { length right.now ≡ w * h }
+    requires vertical { length down.now ≡ w * h }
+    ensures exact { specs.matches result right.now down.now w (w * h) i }
+{
+    let n = w * h;
+    let x = i % w;
+    let left = if x == 0 { i + w - 1 } else { i - 1 };
+    let east = if x + 1 == w { i + 1 - w } else { i + 1 };
+    let north = if i < w { i + n - w } else { i - w };
+    let south = if i + w >= n { i + w - n } else { i + w };
+    Site {
+        neighbor: [south as u32, north as u32, east as u32, left as u32],
+        coupling: [down[i], down[north], right[i], right[left]],
+    }
+}
+
+#[total]
+pub fn prepare(w: usize, h: usize, sites: &mut [Site], right: &[i8], down: &[i8])
+    requires width { 3 ≤ w }
+    requires height { 3 ≤ h }
+    requires size { w * h ≤ 16777216 }
+    requires shape { length sites.old ≡ w * h }
+    requires horizontal { length right.now ≡ w * h }
+    requires vertical { length down.now ≡ w * h }
+    ensures geometry { specs.built sites.new right.now down.now w (w * h) (w * h) }
+{
+    let mut i = 0;
+    while i < sites.len() {
+        sites[i] = stencil(w, h, i, right, down);
+        i += 1;
+    }
+}
+
+#[total]
+#[inline]
+fn cached_field(
+    site: &Site,
+    s: &[bool],
+    right: &[i8],
+    down: &[i8],
+    w: usize,
+    i: usize,
+    previous: bool,
+) -> i32
+    requires width { 3 ≤ w }
+    requires site_index { i < length s.now }
+    requires valid { specs.matches site.now right.now down.now w (length s.now) i }
+    requires cached { 0 < i → previous ≡ get_or s.now (i - 1) false }
+    ensures exact { result ≡ specs.field s.now right.now down.now w (length s.now) i }
+    ensures range { (pos 0 -ℤ pos 4 ≤ℤ result) × (result ≤ℤ pos 4) }
+{
+    let n = &site.neighbor;
+    let c = &site.coupling;
+    let j = n[3] as usize;
+    let left = if j > i { s[j] } else { previous };
+    prove! { left ≡ get_or s.now j false };
+    let south = term(s[n[0] as usize], c[0]);
+    let north = term(s[n[1] as usize], c[1]);
+    let east = term(s[n[2] as usize], c[2]);
+    let west = term(left, c[3]);
+    prove! { south +ℤ north ≡ specs.part s.now down.now i (specs.north (length s.now) w i) (specs.south (length s.now) w i) };
+    prove! { east +ℤ west ≡ specs.part s.now right.now i (specs.west w i) (specs.east w i) };
+    ((east + west) + (south + north)) as i32
+}
+
+#[total]
+pub fn pass(
+    w: usize,
+    h: usize,
+    s: &mut [bool],
+    rng: &mut [u64; 4],
+    row: &[i64; 9],
+    sites: &[Site],
+    right: &[i8],
+    down: &[i8],
+) -> (i64, i64)
+    requires width { 3 ≤ w }
+    requires height { 3 ≤ h }
+    requires size { w * h ≤ 16777216 }
+    requires rows { w + w + w ≤ w * h }
+    requires shape { length s.old ≡ w * h }
+    requires table { length sites.now ≡ w * h }
+    requires layout { specs.built sites.now right.now down.now w (w * h) (w * h) }
+    ensures trajectory { s.new ≡ (specs.prefix s.old right.now down.now rng.old row.now w (w * h) (w * h)).0 }
+    ensures stream { rng.new ≡ (specs.prefix s.old right.now down.now rng.old row.now w (w * h) (w * h)).1 }
+    ensures delta_h { result.0 ≡ specs.energy s.new right.now down.now w (w * h) (w * h) -ℤ specs.energy s.old right.now down.now w (w * h) (w * h) }
+    ensures delta_m { result.1 ≡ specs.mag s.new (w * h) -ℤ specs.mag s.old (w * h) }
+    ensures bound_h { (pos 0 -ℤ pos 134217728 ≤ℤ result.0) × (result.0 ≤ℤ pos 134217728) }
+    ensures bound_m { (pos 0 -ℤ pos 33554432 ≤ℤ result.1) × (result.1 ≤ℤ pos 33554432) }
+{
+    let n = w * h;
+    let mut previous = false;
+    let mut de = 0i64;
+    let mut dm = 0i64;
+    let mut i = 0;
+    while i < n {
+        let site = &sites[i];
+        prove! { specs.matches site.now right.now down.now w n i };
+        let field = cached_field(site, s, right, down, w, i, previous);
+        let up = s[i];
+        prove! { up ≡ get_or s.old i false };
+        prove! { specs.west w i < n };
+        let z = if up { 1i32 } else { -1 };
+        let gain = -z * field;
+        let threshold = row[(gain + 4) as usize];
+        let take = draw(rng) < threshold;
+        let (updated, dh, dz) = masked(up, field, take);
+        prove! { updated ≡ specs.next_spin s.old right.now down.now (specs.uniform (specs.prefix args.s.old right.now down.now args.rng.old row.now w n i).1) row.now w n i };
+        de += dh;
+        dm += dz;
+        prove! { specs.energy (set s.old i updated) right.now down.now w n n ≡ specs.energy s.old right.now down.now w n n -ℤ (specs.spin updated -ℤ specs.spin up) *ℤ field };
+        prove! { dh ≡ pos 0 -ℤ (specs.spin updated -ℤ specs.spin up) *ℤ field };
+        s[i] = updated;
+        prove! { de ≡ specs.energy s.old right.now down.now w n n -ℤ specs.energy args.s.old right.now down.now w n n };
+        prove! { dm ≡ specs.mag s.old n -ℤ specs.mag args.s.old n };
+        prove! { updated ≡ get_or s.old i false };
+        prove! { s.old ≡ (specs.prefix args.s.old right.now down.now args.rng.old row.now w n (i + 1)).0 };
+        prove! { rng.old ≡ (specs.prefix args.s.old right.now down.now args.rng.old row.now w n (i + 1)).1 };
+        previous = updated;
+        i += 1;
+    }
+    (de, dm)
+}
+
+// The workspace is overwritten. Its previous contents never affect a sweep.
+#[total]
+pub fn simulate(
+    w: usize,
+    h: usize,
+    s: &mut [bool],
+    rng: &mut [u64; 4],
+    row: &[i64; 9],
+    sites: &mut [Site],
+    right: &[i8],
+    down: &[i8],
+    sweeps: u32,
+) -> (i64, i64)
+    requires width { 3 ≤ w }
+    requires height { 3 ≤ h }
+    requires size { w * h ≤ 16777216 }
+    requires rows { w + w + w ≤ w * h }
+    requires shape { length s.old ≡ w * h }
+    requires table { length sites.old ≡ w * h }
+    requires horizontal { length right.now ≡ w * h }
+    requires vertical { length down.now ≡ w * h }
+    ensures trajectory { s.new ≡ (specs.repeat_sweep s.old right.now down.now rng.old row.now w (w * h) sweeps).0 }
+    ensures stream { rng.new ≡ (specs.repeat_sweep s.old right.now down.now rng.old row.now w (w * h) sweeps).1 }
+    ensures delta_h { result.0 ≡ specs.energy s.new right.now down.now w (w * h) (w * h) -ℤ specs.energy s.old right.now down.now w (w * h) (w * h) }
+    ensures delta_m { result.1 ≡ specs.mag s.new (w * h) -ℤ specs.mag s.old (w * h) }
+    ensures bounded_h { (pos 0 -ℤ pos 134217728 *ℤ pos sweeps ≤ℤ result.0) × (result.0 ≤ℤ pos 134217728 *ℤ pos sweeps) }
+    ensures bounded_m { (pos 0 -ℤ pos 33554432 *ℤ pos sweeps ≤ℤ result.1) × (result.1 ≤ℤ pos 33554432 *ℤ pos sweeps) }
+{
+    prepare(w, h, sites, right, down);
+    let mut de = 0i64;
+    let mut dm = 0i64;
+    let mut k = 0;
+    while k < sweeps {
+        let (dh, dz) = pass(w, h, s, rng, row, sites, right, down);
+        de += dh;
+        dm += dz;
+        k += 1;
+    }
+    (de, dm)
+}
+
+// Return the final stream, changes since initialization, then absolute H and M.
+#[total]
+pub fn seeded(
+    w: usize,
+    h: usize,
+    s: &mut [bool],
+    sites: &mut [Site],
+    right: &[i8],
+    down: &[i8],
+    root: u64,
+    system: u64,
+    random: bool,
+    q: u32,
+    gibbs: bool,
+    sweeps: u32,
+) -> ([u64; 4], i64, i64, i64, i64)
+    requires width { 3 ≤ w }
+    requires height { 3 ≤ h }
+    requires size { w * h ≤ 16777216 }
+    requires rows { w + w + w ≤ w * h }
+    requires shape { length s.old ≡ w * h }
+    requires table { length sites.old ≡ w * h }
+    requires horizontal { length right.now ≡ w * h }
+    requires vertical { length down.now ≡ w * h }
+    requires weight { q ≤ 65536 }
+    ensures trajectory { s.new ≡ (specs.launched s.old right.now down.now root system random q gibbs w (w * h) sweeps).0 }
+    ensures stream { result.0 ≡ (specs.launched s.old right.now down.now root system random q gibbs w (w * h) sweeps).1 }
+    ensures words { result.0 ≡ specs.skip (specs.seeded root system) (cond random (w * h) 0 + w * h * sweeps) }
+    ensures delta_h { result.1 ≡ specs.energy s.new right.now down.now w (w * h) (w * h) -ℤ specs.energy (specs.initial s.old root system random (w * h)).0 right.now down.now w (w * h) (w * h) }
+    ensures delta_m { result.2 ≡ specs.mag s.new (w * h) -ℤ specs.mag (specs.initial s.old root system random (w * h)).0 (w * h) }
+    ensures final_h { result.3 ≡ specs.energy s.new right.now down.now w (w * h) (w * h) }
+    ensures final_m { result.4 ≡ specs.mag s.new (w * h) }
+{
+    let mut rng = stream(root, system);
+    if random {
+        randomize(s, &mut rng);
+    }
+    let (h0, m0) = totals(w, h, s, right, down);
+    let row = thresholds(q, gibbs);
+    let (de, dm) = simulate(w, h, s, &mut rng, &row, sites, right, down, sweeps);
+    (rng, de, dm, h0 + de, m0 + dm)
+}
+
 // One accepted corner flip, then eleven draws exactly at the threshold.
 #[total]
 fn main() -> u8 {
@@ -183,6 +537,45 @@ fn main() -> u8 {
     let draws = [0i64, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
     let row = [1i64; 9];
     let (de, dm) = check_sweep(4, 3, &mut s, &mut reference, &bonds, &bonds, &draws, &row);
-    if de != 8 || dm != -2 || s[0] { return 1; }
+    if de != 8 || dm != -2 || s[0] {
+        return 1;
+    }
+
+    // Five Gibbs sweeps. Independent expectations from test_seeded.py.
+    let right = [-1i8, 1, -1, -1, -1, 1, -1, 0, -1, -1, 1, -1];
+    let down = [1i8, -1, 0, -1, 1, 1, 1, 1, -1, -1, -1, 1];
+    let empty = Site {
+        neighbor: [0u32; 4],
+        coupling: [0i8; 4],
+    };
+    let mut sites = [empty; 12];
+    let (rng, dh, dz, energy, mag) = seeded(
+        4, 3, &mut s, &mut sites, &right, &down, 42, 7, true, 24576, true, 5,
+    );
+    if dh != -8 || dz != 0 || energy != -8 || mag != 2 {
+        return 2;
+    }
+    if rng[0] != 11957174826017848200
+        || rng[1] != 62853663666110436
+        || rng[2] != 385985108341783979
+        || rng[3] != 3296659358856536258
+    {
+        return 3;
+    }
+    if s[0]
+        || !s[1]
+        || !s[2]
+        || !s[3]
+        || s[4]
+        || !s[5]
+        || !s[6]
+        || s[7]
+        || s[8]
+        || s[9]
+        || !s[10]
+        || !s[11]
+    {
+        return 4;
+    }
     0
 }

@@ -1,0 +1,69 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌*◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.wolff.crate.given use activate-given, change-given, clear-given, flip-given, grow-given
+from Rattle.wolff.specs use
+    activated, boundary, energy, indexed, mag, marked, reflected, scanned, skip, sound
+from RattleIntegers.Integer use pos, ◌*ℤ◌, ◌-ℤ◌, ◌≤ℤ◌
+from native.List use get_or, length
+from std.Path use ◌≡◌
+
+abbrev pub clear {𝓁} : clear-given {𝓁, _}
+clear = record {
+  loop-i = λ now.
+      (now.i ≤ length now.m.old)
+      × (now.m.new ≡ now.args.m.new)
+      × ((j : ℕ) → j < now.i → get_or now.m.old j 0 ≡ 0);
+  loop-i-measure = λ now. length now.m - now.i;
+}
+
+abbrev pub grow {𝓁} : grow-given {𝓁, _}
+grow = record {
+  loop-c = λ now.
+      (now.c ≤ 4 * now.t)
+      × (now.t ≤ now.n)
+      × (0 < now.t)
+      × (now.m.new ≡ now.args.m.new)
+      × (now.q.new ≡ now.args.q.new)
+      × marked now.m.old now.seed
+      × indexed now.m.old now.q.old now.n now.t
+      × sound now.a.now now.w now.n now.seed now.m.old
+      × scanned now.a.now now.w now.n now.m.old now.q.old now.c;
+  loop-c-measure = λ now. 4 * now.n - now.c;
+}
+
+abbrev pub change {𝓁} : change-given {𝓁, _}
+change = record {
+  loop-k = λ now.
+      (now.k ≤ 2 * now.n)
+      × (pos 0 -ℤ pos 2 *ℤ pos now.k ≤ℤ now.de)
+      × (now.de ≤ℤ pos 2 *ℤ pos now.k)
+      × (now.de ≡ boundary now.s.now now.bonds.now now.m.now now.w now.n now.k)
+      × (now.de ≡ energy now.u.now now.bonds.now now.w now.n now.k
+            -ℤ energy now.s.now now.bonds.now now.w now.n now.k);
+  loop-k-measure = λ now. 2 * now.n - now.k;
+}
+
+abbrev pub flip {𝓁} : flip-given {𝓁, _}
+flip = record {
+  loop-i = λ now.
+      (now.i ≤ length now.s.now)
+      × (now.u.new ≡ now.args.u.new)
+      × (pos 0 -ℤ pos 2 *ℤ pos now.i ≤ℤ now.dm)
+      × (now.dm ≤ℤ pos 2 *ℤ pos now.i)
+      × reflected now.s.now now.u.old now.m.now now.i
+      × (now.dm ≡ mag now.u.old now.i -ℤ mag now.s.now now.i);
+  loop-i-measure = λ now. length now.s - now.i;
+}
+
+abbrev pub activate {𝓁} : activate-given {𝓁, _}
+activate = record {
+  loop-k = λ now.
+      (now.k ≤ 2 * now.n)
+      × (now.a.new ≡ now.args.a.new)
+      × (now.rng.new ≡ now.args.rng.new)
+      × (now.rng.old ≡ skip now.args.rng.old now.k)
+      × activated now.s.now now.bonds.now now.w now.n now.args.rng.old now.threshold now.a.old
+          now.k;
+  loop-k-measure = λ now. 2 * now.n - now.k;
+}

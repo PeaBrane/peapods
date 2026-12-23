@@ -1,38 +1,43 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
-
-use Rattle.periodic.crate.needs as needs
-from Prim.Native.Nat use ℕ, suc, zero, ◌%◌, ◌-◌, ◌+◌, ◌<◌, ◌≤◌
-from Rattle.core.specs.Lemmas.Numbers.Integers.Ring use neg_ℤ-+ℤ, +ℤ_assoc, +ℤ_comm, *ℤ-+ℤ, -ℤ-*ℤ
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use with_elements
-from RattleIntegers.Integer use ℤ, pos, neg_ℤ, ◌+ℤ◌, ◌-ℤ◌, ◌*ℤ◌
+from Rattle.core.specs.Lemmas.Numbers.Integers.Ring use *ℤ-+ℤ, +ℤ_assoc, +ℤ_comm, -ℤ-*ℤ, neg_ℤ-+ℤ
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, at_set_same
+use Rattle.periodic.crate.needs as needs
+from Rattle.periodic.specs use
+    advance, at, axis, east, edge, energy, field, initial, launched, mag, north, pair, part, prefix,
+    proposal, repeat_sweep, run, seeded, skip, south, spin, start, term, thresholds, west
+from RattleIntegers.Integer use neg_ℤ, pos, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌
 from RattleIntegers.Proofs.Integer use integers
-from Rattle.periodic.specs use mag, spin, at, axis, east, south, edge, run, proposal, term, pair, energy, part, field, west, north
-from native.List use get_or, set, length, get_or-set_same, get_or-set-ne, get_elem?-eq-get_or
-from native.Nat use mod-add-mod, add-mod_right, mod-lt, mod-eq_of_lt, mod-le
-from std.Logic use ◌≢◌, ◌↔◌
-from native.Bool use ltb, eqb
-from std.Bool use Bool, false, true, cond
+from native.Bool use eqb, ltb
+from native.List use get_elem?-eq-get_or, get_or, get_or-set-ne, get_or-set_same, length, set
+from native.Nat use
+    add-mod_right, add-suc, add-zero, mod-add-mod, mod-eq_of_lt, mod-le, mod-lt, mul-suc, mul-zero
+from std.Bool use Bool, cond, false, true
 from std.List use List
-from std.Path use ◌≡◌, refl, ap
+from std.Logic use ◌↔◌, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, ◌≡◌
 
 pub mag_next : (s : List Bool) (n : ℕ) → mag s (n + 1) ≡ mag s n +ℤ at s n
-mag_next s n = rw (show_step n) refl where
-  show_step : (k : ℕ) → k + 1 ≡ suc k
-  show_step k = omega
+mag_next s n = rw (show_step n) refl
+  where
+    show_step : (k : ℕ) → k + 1 ≡ suc k
+    show_step k = omega
 
-pub mag_change : (s : List Bool) (i : ℕ) (b : Bool) (n : ℕ) → i < length s →
-    mag (set s i b) n ≡ mag s n +ℤ cond (ltb i n) (spin b -ℤ at s i) (pos 0)
+pub mag_change : (s : List Bool) (i : ℕ) (b : Bool) (n : ℕ)
+    → i < length s
+    → mag (set s i b) n ≡ mag s n +ℤ cond (ltb i n) (spin b -ℤ at s i) (pos 0)
 mag_change s i b zero ok = grind integers
 mag_change s i b (suc n) ok =
-    let ih = mag_change s i b n ok in
-    grind (integers, get_or-set_same, get_or-set-ne)
+    let ih = mag_change s i b n ok in grind (integers, get_or-set_same, get_or-set-ne)
 
-pub axis_next : (s : List Bool) (j : List ℤ) (f : ℕ → ℕ) (n : ℕ) →
-    axis s j f (n + 1) ≡ axis s j f n +ℤ edge s j n (f n)
-axis_next s j f n = rw (show_step n) refl where
-  show_step : (k : ℕ) → k + 1 ≡ suc k
-  show_step k = omega
+pub axis_next : (s : List Bool) (j : List ℤ) (f : ℕ → ℕ) (n : ℕ)
+    → axis s j f (n + 1) ≡ axis s j f n +ℤ edge s j n (f n)
+axis_next s j f n = rw (show_step n) refl
+  where
+    show_step : (k : ℕ) → k + 1 ≡ suc k
+    show_step k = omega
 
 pub symmetry : (a b : Bool) (j : ℤ) → pair a b j ≡ pair b a j
 unfolding pair term
@@ -44,93 +49,125 @@ wrap k w big =
     rw (← mod-add-mod k w 1) (grind (mod-eq_of_lt, add-mod_right))
 
 -- Every forward edge landing at i starts at its backward neighbor.
-pub left_inv : (i w k : ℕ) → 3 ≤ w →
-    (east w k ≡ i) ↔ (k ≡ cond (eqb (i % w) 0) (i + w - 1) (i - 1))
+pub left_inv : (i w k : ℕ) → 3 ≤ w → (east w k ≡ i) ↔ (k ≡ cond (eqb (i % w) 0) (i + w - 1) (i - 1))
 left_inv i w k big =
     let step = wrap k w big in
     let plus = add-mod_right i w in
-    let ib = mod-le i w in
-    let kb = mod-le k w in
-    let bd = mod-lt k {m = w} omega in
-    grind
+    let ib = mod-le i w in let kb = mod-le k w in let bd = mod-lt k {m = w} omega in grind
 
-pub up_inv : (i w n k : ℕ) → 3 ≤ w → w + w + w ≤ n → i < n → k < n →
-    (south n w k ≡ i) ↔ (k ≡ cond (ltb i w) (i + n - w) (i - w))
+pub up_inv : (i w n k : ℕ)
+    → 3 ≤ w
+    → w + w + w ≤ n
+    → i < n
+    → k < n
+    → (south n w k ≡ i) ↔ (k ≡ cond (ltb i w) (i + n - w) (i - w))
 up_inv i w n k big rows here there = grind
 
 -- An edge can change only at its source or if its destination is updated.
 abbrev pub delta : Bool → Bool → Bool → ℤ → ℤ
 delta before after neighbor j = pair after neighbor j -ℤ pair before neighbor j
 
-edge_change : (s : List Bool) (j : List ℤ) (f : ℕ → ℕ) (i p k : ℕ) (b : Bool) →
-    i < length s → i ≢ p → ((f k ≡ i) ↔ (k ≡ p)) →
-    edge (set s i b) j k (f k) ≡ edge s j k (f k)
-      +ℤ cond (eqb k i) (delta (get_or s i false) b (get_or s (f i) false) (get_or j i (pos 0))) (pos 0)
-      +ℤ cond (eqb k p) (delta (get_or s i false) b (get_or s p false) (get_or j p (pos 0))) (pos 0)
-edge_change s j f i p k b ok diff inv =
-    grind (integers, get_or-set_same, get_or-set-ne, symmetry)
+edge_change : (s : List Bool) (j : List ℤ) (f : ℕ → ℕ) (i p k : ℕ) (b : Bool)
+    → i < length s
+    → i ≢ p
+    → ((f k ≡ i) ↔ (k ≡ p))
+    → edge (set s i b) j k (f k)
+      ≡ edge s j k (f k)
+        +ℤ cond
+            (eqb k i)
+            (delta (get_or s i false) b (get_or s (f i) false) (get_or j i (pos 0)))
+            (pos 0)
+        +ℤ cond
+            (eqb k p)
+            (delta (get_or s i false) b (get_or s p false) (get_or j p (pos 0)))
+            (pos 0)
+edge_change s j f i p k b ok diff inv = grind (integers, get_or-set_same, get_or-set-ne, symmetry)
 
-tick : (i n : ℕ) (v : ℤ) → cond (ltb i n) v (pos 0) +ℤ cond (eqb n i) v (pos 0)
-    ≡ cond (ltb i (suc n)) v (pos 0)
+tick : (i n : ℕ) (v : ℤ)
+    → cond (ltb i n) v (pos 0) +ℤ cond (eqb n i) v (pos 0) ≡ cond (ltb i (suc n)) v (pos 0)
 tick i n v = grind integers
 
 reorder : (a b c d x y : ℤ) → (a +ℤ b +ℤ c) +ℤ (d +ℤ x +ℤ y) ≡ (a +ℤ d) +ℤ (b +ℤ x) +ℤ (c +ℤ y)
-reorder a b c d x y = rw (
-    ← +ℤ_assoc _ _ y, ← +ℤ_assoc _ _ x, +ℤ_assoc _ c d, +ℤ_comm c d,
-    ← +ℤ_assoc _ d c, +ℤ_assoc a b d, +ℤ_comm b d, ← +ℤ_assoc a d b,
-    +ℤ_assoc _ c x, +ℤ_comm c x, ← +ℤ_assoc _ x c, +ℤ_assoc _ c y,
-    +ℤ_assoc _ b x) refl
+reorder a b c d x y =
+    rw (← +ℤ_assoc _ _ y, ← +ℤ_assoc _ _ x, +ℤ_assoc _ c d, +ℤ_comm c d, ← +ℤ_assoc _ d c,
+        +ℤ_assoc a b d, +ℤ_comm b d, ← +ℤ_assoc a d b, +ℤ_assoc _ c x, +ℤ_comm c x,
+        ← +ℤ_assoc _ x c, +ℤ_assoc _ c y, +ℤ_assoc _ b x)
+      refl
 
 -- In a prefix, each of the two contributions enters exactly once,
 -- when the prefix grows past its source.
-pub axis_change : (s : List Bool) (j : List ℤ) (f : ℕ → ℕ) (i p : ℕ) (b : Bool) (n : ℕ) →
-    i < length s → i ≢ p → ((k : ℕ) → k < n → ((f k ≡ i) ↔ (k ≡ p))) →
-    axis (set s i b) j f n ≡ axis s j f n
-      +ℤ cond (ltb i n) (delta (get_or s i false) b (get_or s (f i) false) (get_or j i (pos 0))) (pos 0)
-      +ℤ cond (ltb p n) (delta (get_or s i false) b (get_or s p false) (get_or j p (pos 0))) (pos 0)
+pub axis_change : (s : List Bool) (j : List ℤ) (f : ℕ → ℕ) (i p : ℕ) (b : Bool) (n : ℕ)
+    → i < length s
+    → i ≢ p
+    → ((k : ℕ) → k < n → (f k ≡ i) ↔ (k ≡ p))
+    → axis (set s i b) j f n
+      ≡ axis s j f n
+        +ℤ cond
+            (ltb i n)
+            (delta (get_or s i false) b (get_or s (f i) false) (get_or j i (pos 0)))
+            (pos 0)
+        +ℤ cond
+            (ltb p n)
+            (delta (get_or s i false) b (get_or s p false) (get_or j p (pos 0)))
+            (pos 0)
 axis_change s j f i p b zero ok diff inv = grind integers
 axis_change s j f i p b (suc n) ok diff inv =
-    let ih = axis_change s j f i p b n ok diff (λ k hk. inv k omega) in
+    let ih = axis_change s j f i p b n ok diff λ k hk. inv k omega in
     let last = edge_change s j f i p n b ok diff (inv n omega) in
     rw (ih, last, reorder, tick, tick) refl
 
-pub axis_total : (s : List Bool) (j : List ℤ) (f : ℕ → ℕ) (i p : ℕ) (b : Bool) (n : ℕ) →
-    i < length s → i < n → p < n → i ≢ p → ((k : ℕ) → k < n → ((f k ≡ i) ↔ (k ≡ p))) →
-    axis (set s i b) j f n ≡ axis s j f n +ℤ (spin b -ℤ at s i) *ℤ part s j i p (f i)
+pub axis_total : (s : List Bool) (j : List ℤ) (f : ℕ → ℕ) (i p : ℕ) (b : Bool) (n : ℕ)
+    → i < length s
+    → i < n
+    → p < n
+    → i ≢ p
+    → ((k : ℕ) → k < n → (f k ≡ i) ↔ (k ≡ p))
+    → axis (set s i b) j f n ≡ axis s j f n +ℤ (spin b -ℤ at s i) *ℤ part s j i p (f i)
 unfolding pair
 axis_total s j f i p b n ok here there diff inv =
-    let h = axis_change s j f i p b n ok diff inv in
-    rw (h, +ℤ_assoc, *ℤ-+ℤ, -ℤ-*ℤ, -ℤ-*ℤ) grind_qf
+    let h = axis_change s j f i p b n ok diff inv in rw (h, +ℤ_assoc, *ℤ-+ℤ, -ℤ-*ℤ, -ℤ-*ℤ) grind_qf
 
 pool : (a b x y : ℤ) → pos 0 -ℤ (a +ℤ x) -ℤ (b +ℤ y) ≡ pos 0 -ℤ a -ℤ b -ℤ (x +ℤ y)
-pool a b x y = rw (neg_ℤ-+ℤ a x, neg_ℤ-+ℤ b y, neg_ℤ-+ℤ x y,
-    ← +ℤ_assoc _ _ (neg_ℤ x), ← +ℤ_assoc _ _ (neg_ℤ y),
-    +ℤ_assoc _ (neg_ℤ x) (neg_ℤ b), +ℤ_comm (neg_ℤ x) (neg_ℤ b),
-    ← +ℤ_assoc _ (neg_ℤ b) (neg_ℤ x), +ℤ_assoc _ (neg_ℤ x) (neg_ℤ y)) refl
+pool a b x y =
+    rw (neg_ℤ-+ℤ a x, neg_ℤ-+ℤ b y, neg_ℤ-+ℤ x y, ← +ℤ_assoc _ _ (neg_ℤ x),
+        ← +ℤ_assoc _ _ (neg_ℤ y), +ℤ_assoc _ (neg_ℤ x) (neg_ℤ b), +ℤ_comm (neg_ℤ x) (neg_ℤ b),
+        ← +ℤ_assoc _ (neg_ℤ b) (neg_ℤ x), +ℤ_assoc _ (neg_ℤ x) (neg_ℤ y))
+      refl
 
 -- Specialize to the two torus directions and negate the interaction sum.
-pub energy_change : (s : List Bool) (r d : List ℤ) (w n i : ℕ) (b : Bool) →
-    3 ≤ w → w + w + w ≤ n → i < length s → i < n → west w i < n →
-    energy (set s i b) r d w n n ≡ energy s r d w n n -ℤ (spin b -ℤ at s i) *ℤ field s r d w n i
+pub energy_change : (s : List Bool) (r d : List ℤ) (w n i : ℕ) (b : Bool)
+    → 3 ≤ w
+    → w + w + w ≤ n
+    → i < length s
+    → i < n
+    → west w i < n
+    → energy (set s i b) r d w n n ≡ energy s r d w n n -ℤ (spin b -ℤ at s i) *ℤ field s r d w n i
 energy_change s r d w n i b big rows ok here left =
-    let x = axis_total s r (east w) i (west w i) b n ok here left grind (λ k _. left_inv i w k big) in
-    let y = axis_total s d (south n w) i (north n w i) b n ok here grind grind (λ k hk. up_inv i w n k big rows here hk) in
+    let x = axis_total s r (east w) i (west w i) b n ok here left grind λ k _. left_inv i w k big in
+    let y =
+      axis_total s d (south n w) i (north n w i) b n ok here grind grind
+        λ k hk. up_inv i w n k big rows here hk in
     rw (x, y, pool, ← *ℤ-+ℤ) refl
 
-pub energy_next : (s : List Bool) (r d : List ℤ) (w n i : ℕ) →
-    energy s r d w n (i + 1) ≡ energy s r d w n i -ℤ at s i *ℤ
-      (term (get_or s (east w i) false) (get_or r i (pos 0)) +ℤ term (get_or s (south n w i) false) (get_or d i (pos 0)))
+pub energy_next : (s : List Bool) (r d : List ℤ) (w n i : ℕ)
+    → energy s r d w n (i + 1)
+      ≡ energy s r d w n i
+        -ℤ at s i
+          *ℤ (term (get_or s (east w i) false) (get_or r i (pos 0))
+              +ℤ term (get_or s (south n w i) false) (get_or d i (pos 0)))
 unfolding pair
 energy_next s r d w n i = rw (axis_next, axis_next, pool, ← *ℤ-+ℤ) refl
 
-pub run_next : (s : List Bool) (r d draws row : List ℤ) (w n i : ℕ) →
-    let before = run s r d draws row w n i in
-    run s r d draws row w n (i + 1) ≡ set before i (proposal before r d draws row w n i)
-run_next s r d draws row w n i = ap (run s r d draws row w n) (show_step i) where
-  show_step : (k : ℕ) → k + 1 ≡ suc k
-  show_step k = omega
+pub run_next : (s : List Bool) (r d draws row : List ℤ) (w n i : ℕ)
+    → let before = run s r d draws row w n i in
+      run s r d draws row w n (i + 1) ≡ set before i (proposal before r d draws row w n i)
+run_next s r d draws row w n i = ap (run s r d draws row w n) (show_step i)
+  where
+    show_step : (k : ℕ) → k + 1 ≡ suc k
+    show_step k = omega
 
-pub ruleset default_tactic = (with_elements, run_next, get_or-set_same, mag_next, mag_change, energy_next, energy_change)
+pub ruleset default_tactic =
+    (with_elements, run_next, get_or-set_same, mag_next, mag_change, energy_next, energy_change)
 
 pub term-returns-then-j-eq0-clause-exact {𝓁} : needs.term-returns-then-j-eq0-clause-exact-goal {𝓁}
 unfolding term
@@ -146,8 +183,70 @@ check_sweep-prove-3 known = rw (run_next, ← known.loop-i.invariant.5, ← know
 
 -- Tuple order follows check_sweep.loop-i in Invariants.antt.
 pub check_sweep-loop-i-preserved {𝓁} : needs.check_sweep-loop-i-preserved-goal {𝓁}
-check_sweep-loop-i-preserved k =
-    (omega, λ _. rw (k.i.is) (grind only k.prove-7),
-     k.prove-5, k.prove-6, rw (k.loop-i.invariant.4, k.prove-10) refl,
-     rw k.i.is k.prove-3, refl, refl,
-     grind integers, grind integers, grind integers, grind integers)
+check_sweep-loop-i-preserved k = (omega, λ _. rw k.i.is (grind only k.prove-7), k.prove-5,
+    k.prove-6, rw (k.loop-i.invariant.4, k.prove-10) refl, rw k.i.is k.prove-3, refl, refl,
+    grind integers, grind integers, grind integers, grind integers)
+
+pub masked-prove {𝓁} : needs.masked-prove-goal {𝓁}
+masked-prove k =
+    let v = k.gain.result in
+    let cases : (v ≡ pos 0)
+        ⊎ (v ≡ pos 1)
+        ⊎ (v ≡ pos 2)
+        ⊎ (v ≡ pos 3)
+        ⊎ (v ≡ pos 4)
+        ⊎ (v ≡ pos 0 -ℤ pos 1)
+        ⊎ (v ≡ pos 0 -ℤ pos 2)
+        ⊎ (v ≡ pos 0 -ℤ pos 3)
+        ⊎ (v ≡ pos 0 -ℤ pos 4) =
+      grind integers in
+    grind_qf
+
+pub prepare-loop-i-preserved {𝓁} : needs.prepare-loop-i-preserved-goal {𝓁}
+prepare-loop-i-preserved k =
+    (omega, refl, λ j hj t h. grind (at_set_same, at_set_other, k.loop-i.invariant.2 j))
+
+pub skip_add : (g : List ℕ) (a b : ℕ) → skip (skip g a) b ≡ skip g (a + b)
+skip_add g a zero = rw (add-zero a) refl
+skip_add g a (suc b) = rw (add-suc a b) (ap advance (skip_add g a b))
+
+pub prefix_stream : (s : List Bool) (r d : List ℤ) (g : List ℕ) (row : List ℤ) (w n i : ℕ)
+    → (prefix s r d g row w n i).1 ≡ skip g i
+prefix_stream s r d g row w n zero = refl
+prefix_stream s r d g row w n (suc i) = ap advance (prefix_stream s r d g row w n i)
+
+pub repeat_stream : (s : List Bool) (r d : List ℤ) (g : List ℕ) (row : List ℤ) (w n k : ℕ)
+    → (repeat_sweep s r d g row w n k).1 ≡ skip g (n * k)
+repeat_stream s r d g row w n zero = rw (mul-zero n) refl
+repeat_stream s r d g row w n (suc k) =
+    let p = repeat_sweep s r d g row w n k in
+    rw (mul-suc n k, ← skip_add g (n * k) n, ← repeat_stream s r d g row w n k)
+      (prefix_stream p.0 r d p.1 row w n n)
+
+pub start_stream : (s : List Bool) (g : List ℕ) (n : ℕ) → (start s g n).1 ≡ skip g n
+start_stream s g zero = refl
+start_stream s g (suc i) = ap advance (start_stream s g i)
+
+pub initial_stream : (s : List Bool) (root system : ℕ) (random : Bool) (n : ℕ)
+    → (initial s root system random n).1 ≡ skip (seeded root system) (cond random n 0)
+initial_stream s root system true n = start_stream s (seeded root system) n
+initial_stream s root system false n = refl
+
+pub launched_stream :
+    (s : List Bool) (r d : List ℤ) (root system : ℕ) (random : Bool) (q : ℕ) (gibbs : Bool)
+    (w n k : ℕ)
+    → (launched s r d root system random q gibbs w n k).1
+      ≡ skip (seeded root system) (cond random n 0 + n * k)
+launched_stream s r d root system random q gibbs w n k =
+    let z = initial s root system random n in
+    rw (← skip_add (seeded root system) (cond random n 0) (n * k),
+        ← initial_stream s root system random n)
+      (repeat_stream z.0 r d z.1 (thresholds q gibbs) w n k)
+
+pub seeded-returns-clause-words {𝓁} : needs.seeded-returns-clause-words-goal {𝓁}
+seeded-returns-clause-words known =
+    let a = known.args in
+    rw
+      (← launched_stream a.s.old a.right.now a.down.now a.root a.system a.random a.q a.gibbs a.w
+        (a.w * a.h) a.sweeps)
+      (grind with_elements)

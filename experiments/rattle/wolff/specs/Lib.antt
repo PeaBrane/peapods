@@ -1,0 +1,182 @@
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleIntegers.Integer use ltb_ℤ, negative_part, pos, positive_part, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌
+from native.Bool use eqb, ltb
+from native.List use get_or, length, set
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- Directions are down, up, right, left. Each pair of endpoints reads the
+-- same forward bond. At each site the vertical slot precedes the horizontal.
+abbrev pub dest : ℕ → ℕ → ℕ → ℕ → ℕ
+dest w n i d = cond (eqb d 0) (cond (ltb (i + w) n) (i + w) (i + w - n)) (
+    cond (eqb d 1) (cond (ltb i w) (i + n - w) (i - w)) (
+      cond (eqb d 2) (cond (eqb (i % w + 1) w) (i + 1 - w) (i + 1))
+        (cond (eqb (i % w) 0) (i + w - 1) (i - 1))))
+
+abbrev pub slot : ℕ → ℕ → ℕ → ℕ → ℕ
+slot w n i d = 2 * cond (eqb (d % 2) 0) i (dest w n i d) + d / 2
+
+abbrev pub marked : List ℕ → ℕ → Type 0
+marked m i = 0 < get_or m i 0
+
+abbrev pub count : List ℕ → ℕ → ℕ
+count m zero = 0
+count m (suc i) = count m i + cond (eqb (get_or m i 0) 0) 0 1
+
+-- The queue is a bijection from [0,t) to the marked sites. Rank 0 means absent.
+abbrev pub indexed : List ℕ → List ℕ → ℕ → ℕ → Type 0
+indexed m q n t =
+    (count m n ≡ t)
+    × ((k : ℕ) → k < t → (get_or q k 0 < n) × (get_or m (get_or q k 0) 0 ≡ k + 1))
+    × ((i : ℕ) → i < n → marked m i → (get_or m i 0 ≤ t) × (get_or q (get_or m i 0 - 1) 0 ≡ i))
+
+-- Membership in every closed set that contains the seed characterizes reachability.
+abbrev pub closed : List Bool → ℕ → ℕ → ℕ → (ℕ → Bool) → Type 0
+closed a w n seed p =
+    (p seed ≡ true)
+    × ((i d : ℕ)
+        → i < n
+        → d < 4
+        → p i ≡ true
+        → get_or a (slot w n i d) false ≡ true
+        → p (dest w n i d) ≡ true)
+
+abbrev pub sound : List Bool → ℕ → ℕ → ℕ → List ℕ → Type 0
+sound a w n seed m =
+    (p : ℕ → Bool) → closed a w n seed p → (i : ℕ) → i < n → marked m i → p i ≡ true
+
+abbrev pub scanned : List Bool → ℕ → ℕ → List ℕ → List ℕ → ℕ → Type 0
+scanned a w n m q c =
+    (k d : ℕ)
+    → d < 4
+    → 4 * k + d < c
+    → get_or a (slot w n (get_or q k 0) d) false ≡ true
+    → marked m (dest w n (get_or q k 0) d)
+
+abbrev pub component : List Bool → ℕ → ℕ → ℕ → List ℕ → Type 0
+component a w n seed m = closed a w n seed (λ i. ltb 0 (get_or m i 0)) × sound a w n seed m
+
+-- The energy counts each forward edge once. Couplings are interpreted by sign.
+abbrev pub turn : Bool → ℕ → Bool
+turn s rank = cond (eqb rank 0) s (not s)
+
+abbrev pub reflected : List Bool → List Bool → List ℕ → ℕ → Type 0
+reflected s u m n = (i : ℕ) → i < n → get_or u i false ≡ turn (get_or s i false) (get_or m i 0)
+
+abbrev pub spin : Bool → ℤ
+spin b = cond b (pos 1) (pos 0 -ℤ pos 1)
+
+abbrev pub mag : List Bool → ℕ → ℤ
+mag s zero = pos 0
+mag s (suc i) = mag s i +ℤ spin (get_or s i false)
+
+abbrev pub crosses : ℕ → ℕ → Bool
+crosses x y = cond (eqb x 0) (ltb 0 y) (eqb y 0)
+
+unfoldable pub pair : Bool → Bool → ℤ → ℤ
+pair p q j =
+    cond (ltb 0 (positive_part j)) (spin p *ℤ spin q)
+      (cond (ltb 0 (negative_part j)) (pos 0 -ℤ spin p *ℤ spin q) (pos 0))
+
+abbrev pub tip : ℕ → ℕ → ℕ → ℕ
+tip w n k = dest w n (k / 2) (2 * (k % 2))
+
+abbrev pub interaction : List Bool → List ℤ → ℕ → ℕ → ℕ → ℤ
+interaction s j w n k =
+    pair (get_or s (k / 2) false) (get_or s (tip w n k) false) (get_or j k (pos 0))
+
+abbrev pub energy : List Bool → List ℤ → ℕ → ℕ → ℕ → ℤ
+energy s j w n zero = pos 0
+energy s j w n (suc k) = energy s j w n k -ℤ interaction s j w n k
+
+abbrev pub boundary : List Bool → List ℤ → List ℕ → ℕ → ℕ → ℕ → ℤ
+boundary s j m w n zero = pos 0
+boundary s j m w n (suc k) =
+    boundary s j m w n k
+    +ℤ cond (crosses (get_or m (k / 2) 0) (get_or m (tip w n k) 0)) (pos 2 *ℤ interaction s j w n k)
+        (pos 0)
+
+abbrev pub bump : ℕ → ℕ
+bump x = (x + 11400714819323198485) % 2 ^ 64
+
+abbrev pub mix : ℕ → ℕ
+mix x =
+    let y = bump x in
+    let z = bit_xor y (y / 2 ^ 30) * 13787848793156543929 % 2 ^ 64 in
+    let v = bit_xor z (z / 2 ^ 27) * 10723151780598845931 % 2 ^ 64 in bit_xor v (v / 2 ^ 31)
+
+abbrev pub seeded : ℕ → ℕ → List ℕ
+seeded root system =
+    let a = mix (bit_xor (bit_xor root 6028375832625253231) (mix system)) in
+    [ mix a ] ++ [ mix (bump a) ] ++ [ mix (bump (bump a)) ] ++ [ mix (bump (bump (bump a))) ]
+
+abbrev pub uniform : List ℕ → ℤ
+uniform state =
+    let v = (get_or state 1 0 * 5) % 2 ^ 64 in
+    let rot = (v * 2 ^ 7 + v / 2 ^ 57) % 2 ^ 64 in pos ((rot * 9 % 2 ^ 64) / 4)
+
+abbrev pub advance : List ℕ → List ℕ
+advance state =
+    let a = get_or state 0 0 in
+    let b = get_or state 1 0 in
+    let c = bit_xor (get_or state 2 0) a in
+    let d = bit_xor (get_or state 3 0) b in
+    bit_xor a d
+    ∷ bit_xor b c
+    ∷ bit_xor c (b * 2 ^ 17 % 2 ^ 64)
+    ∷ ((d * 2 ^ 45 + d / 2 ^ 19) % 2 ^ 64)
+    ∷ []
+
+abbrev pub skip : List ℕ → ℕ → List ℕ
+skip rng zero = rng
+skip rng (suc k) = advance (skip rng k)
+
+abbrev pub activated : List Bool → List ℤ → ℕ → ℕ → List ℕ → ℤ → List Bool → ℕ → Type 0
+activated s bonds w n g threshold a count_done =
+    (k : ℕ)
+    → k < count_done
+    → get_or a k false
+      ≡ cond (ltb_ℤ (pos 0) (interaction s bonds w n k)) (ltb_ℤ (uniform (skip g k)) threshold)
+          false
+
+-- Integer weights for D = 2^62 possible draws. An unsatisfied nonzero
+-- coupling carries the relative Boltzmann factor (D - p) / D.
+abbrev pub mass : ℤ → ℕ → ℕ
+mass e p = cond (ltb_ℤ e (pos 0)) (2 ^ 62 - p) (2 ^ 62)
+
+abbrev pub ways : ℤ → ℕ → Bool → ℕ
+ways e p live = let accepted = cond (ltb_ℤ (pos 0) e) p 0 in cond live accepted (2 ^ 62 - accepted)
+
+abbrev pub weight : List Bool → List ℤ → ℕ → ℕ → ℕ → ℕ → ℕ
+weight s bonds w n p zero = 1
+weight s bonds w n p (suc k) = weight s bonds w n p k * mass (interaction s bonds w n k) p
+
+abbrev pub multiplicity : List Bool → List ℤ → ℕ → ℕ → ℕ → List Bool → ℕ → ℕ
+multiplicity s bonds w n p a zero = 1
+multiplicity s bonds w n p a (suc k) =
+    multiplicity s bonds w n p a k * ways (interaction s bonds w n k) p (get_or a k false)
+
+-- Indicator that a proposed target u agrees with the flipped configuration.
+abbrev pub hits : List Bool → List Bool → List ℕ → ℕ → Bool
+hits s u m zero = true
+hits s u m (suc i) =
+    let expected = turn (get_or s i false) (get_or m i 0) in
+    let got = get_or u i false in cond (hits s u m i) (cond expected got (not got)) false
+
+-- A common finite sum over (seed, mask, ranks). The list can include any
+-- multiplicities common to both directions, including all seeds and masks.
+abbrev pub Events : Type 0
+Events = List (ℕ × List Bool × List ℕ)
+
+abbrev pub legal : ℕ → ℕ → Events → Type 0
+legal w n [] = n ≡ n
+legal w n (r ∷ rs) = (r.0 < n) × component r.1 w n r.0 r.2 × legal w n rs
+
+abbrev pub paths : List Bool → List Bool → List ℤ → ℕ → ℕ → ℕ → Events → ℕ
+paths s u j w n p [] = 0
+paths s u j w n p (r ∷ rs) =
+    cond (hits s u r.2 n) (multiplicity s j w n p r.1 (2 * n)) 0 + paths s u j w n p rs
+
+abbrev pub choose : List ℕ → ℕ → ℕ
+choose g n = let x = positive_part (uniform g) in cond (ltb x (2 ^ 62 - (2 ^ 62 % n))) (x % n) n

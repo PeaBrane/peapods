@@ -1,0 +1,381 @@
+//! Single-cluster Ising update on a periodic signed square lattice.
+
+ghost { from native.List use get_or };
+
+// Return the destination and the slot of the forward bond to test.
+#[total]
+fn edge(w: usize, n: usize, i: usize, d: usize) -> (usize, usize)
+    requires width { 3 ≤ w }
+    requires rows { w + w + w ≤ n }
+    requires size { n ≤ 16777216 }
+    requires rectangular { n % w ≡ 0 }
+    requires site { i < n }
+    requires direction { d < 4 }
+    ensures vertex { result.0 ≡ specs.dest w n i d }
+    ensures bond { result.1 ≡ specs.slot w n i d }
+    ensures valid { (result.0 < n) × (result.1 < 2 * n) }
+{
+    let x = i % w;
+    let j = if d == 0 {
+        if i + w < n { i + w } else { i + w - n }
+    } else if d == 1 {
+        if i < w { i + n - w } else { i - w }
+    } else if d == 2 {
+        if x + 1 == w { i + 1 - w } else { i + 1 }
+    } else {
+        if x == 0 { i + w - 1 } else { i - 1 }
+    };
+    let source = if d % 2 == 0 { i } else { j };
+    (j, 2 * source + d / 2)
+}
+
+#[total]
+fn clear(m: &mut [usize])
+    ensures empty { (j : ℕ) → j < length m.new → get_or m.new j 0 ≡ 0 }
+    ensures none { specs.count m.new (length m.new) ≡ 0 }
+{
+    let mut i = 0;
+    while i < m.len() {
+        m[i] = 0;
+        i += 1;
+    }
+}
+
+#[total]
+pub fn grow(w: usize, n: usize, seed: usize, a: &[bool], m: &mut [usize], q: &mut [usize]) -> usize
+    requires width { 3 ≤ w }
+    requires rows { w + w + w ≤ n }
+    requires size { n ≤ 16777216 }
+    requires rectangular { n % w ≡ 0 }
+    requires root { seed < n }
+    requires bonds { length a.now ≡ 2 * n }
+    requires ranks { length m.old ≡ n }
+    requires capacity { length q.old ≡ n }
+    ensures exact { specs.component a.now w n seed m.new }
+    ensures once { specs.indexed m.new q.new n result }
+    ensures bounds { (0 < result) × (result ≤ n) }
+{
+    clear(m);
+    m[seed] = 1;
+    q[0] = seed;
+    let mut t = 1;
+    let mut c = 0;
+    // Four consecutive checks per queued site. Discoveries can extend t.
+    while c < 4 * t {
+        let i = q[c / 4];
+        let (j, b) = edge(w, n, i, c % 4);
+        if a[b] && m[j] == 0 {
+            q[t] = j;
+            m[j] = t + 1;
+            t += 1;
+        }
+        c += 1;
+    }
+    t
+}
+
+#[total]
+fn value(p: bool, q: bool, j: i8) -> i64
+    ensures exact { result ≡ specs.pair p q j }
+    ensures bounded { (pos 0 -ℤ pos 1 ≤ℤ result) × (result ≤ℤ pos 1) }
+{
+    if j == 0 {
+        return 0;
+    }
+    if (p == q) == (j > 0) { 1 } else { -1 }
+}
+
+// Only crossing edges contribute, even on frustrated plaquettes.
+#[total]
+pub fn change(w: usize, n: usize, s: &[bool], u: &[bool], bonds: &[i8], m: &[usize]) -> i64
+    requires width { 3 ≤ w }
+    requires rows { w + w + w ≤ n }
+    requires size { n ≤ 16777216 }
+    requires rectangular { n % w ≡ 0 }
+    requires input { length s.now ≡ n }
+    requires output { length u.now ≡ n }
+    requires edges { length bonds.now ≡ 2 * n }
+    requires ranks { length m.now ≡ n }
+    requires flips { specs.reflected s.now u.now m.now n }
+    ensures global { result ≡ specs.energy u.now bonds.now w n (2 * n) -ℤ specs.energy s.now bonds.now w n (2 * n) }
+    ensures cut { result ≡ specs.boundary s.now bonds.now m.now w n (2 * n) }
+{
+    let mut de = 0i64;
+    let mut k = 0;
+    while k < 2 * n {
+        let i = k / 2;
+        let (j, _) = edge(w, n, i, 2 * (k % 2));
+        let crossing = (m[i] == 0) != (m[j] == 0);
+        prove! { crossing ≡ specs.crosses (get_or m.now i 0) (get_or m.now j 0) };
+        if crossing {
+            de += 2 * value(s[i], s[j], bonds[k]);
+        }
+        prove! { de ≡ specs.boundary s.now bonds.now m.now w n (k + 1) };
+        prove! { de ≡ specs.energy u.now bonds.now w n (k + 1) -ℤ specs.energy s.now bonds.now w n (k + 1) };
+        k += 1;
+    }
+    de
+}
+
+#[total]
+fn spin(p: bool) -> i64
+    ensures exact { result ≡ specs.spin p }
+    ensures bounded { (pos 0 -ℤ pos 1 ≤ℤ result) × (result ≤ℤ pos 1) }
+{
+    if p { 1 } else { -1 }
+}
+
+#[total]
+pub fn flip(s: &[bool], m: &[usize], u: &mut [bool]) -> i64
+    requires input { length s.now ≡ length u.old }
+    requires ranks { length m.now ≡ length u.old }
+    requires size { length s.now ≤ 16777216 }
+    ensures sites { specs.reflected s.now u.new m.now (length s.now) }
+    ensures global { result ≡ specs.mag u.new (length s.now) -ℤ specs.mag s.now (length s.now) }
+{
+    let mut i = 0;
+    let mut dm = 0i64;
+    while i < s.len() {
+        let old = s[i];
+        let v = if m[i] == 0 { old } else { !old };
+        dm += spin(v) - spin(old);
+        u[i] = v;
+        i += 1;
+    }
+    dm
+}
+
+// Peapods derives a separate stream for each system before expanding the seed.
+#[total]
+fn splitmix64(mut value: u64) -> u64
+    ensures mixed { result ≡ specs.mix value }
+{
+    value = value.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut mixed = value;
+    mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    mixed ^ (mixed >> 31)
+}
+
+#[total]
+pub fn stream(root: u64, system: u64) -> [u64; 4]
+    ensures state { result ≡ specs.seeded root system }
+{
+    let a = splitmix64(root ^ 0x53A9_17E1_4C2D_8B6F ^ splitmix64(system));
+    let b = a.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let c = b.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let d = c.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    [splitmix64(a), splitmix64(b), splitmix64(c), splitmix64(d)]
+}
+
+#[total]
+#[inline]
+fn draw(rng: &mut [u64; 4]) -> i64
+    ensures value { result ≡ specs.uniform rng.old }
+    ensures state { rng.new ≡ specs.advance rng.old }
+    ensures range { (pos 0 ≤ℤ result) × (result <ℤ pos 4611686018427387904) }
+{
+    let [a, b, c, d] = *rng;
+    let result = b.wrapping_mul(5).rotate_left(7).wrapping_mul(9);
+    let c = c ^ a;
+    let d = d ^ b;
+    *rng = [a ^ d, b ^ c, c ^ b.wrapping_shl(17), d.rotate_left(45)];
+    (result >> 2) as i64
+}
+
+// Assign one draw to each physical bond before exploring the seed component.
+#[total]
+pub fn activate(
+    w: usize,
+    n: usize,
+    s: &[bool],
+    bonds: &[i8],
+    threshold: i64,
+    rng: &mut [u64; 4],
+    a: &mut [bool],
+)
+    requires width { 3 ≤ w }
+    requires rows { w + w + w ≤ n }
+    requires size { n ≤ 16777216 }
+    requires rectangular { n % w ≡ 0 }
+    requires input { length s.now ≡ n }
+    requires edges { length bonds.now ≡ 2 * n }
+    requires flags { length a.old ≡ 2 * n }
+    ensures mask { specs.activated s.now bonds.now w n rng.old threshold a.new (2 * n) }
+    ensures state { rng.new ≡ specs.skip rng.old (2 * n) }
+{
+    let mut k = 0;
+    while k < 2 * n {
+        let i = k / 2;
+        let (j, _) = edge(w, n, i, 2 * (k % 2));
+        let take = draw(rng) < threshold;
+        let satisfied = value(s[i], s[j], bonds[k]) > 0;
+        a[k] = satisfied && take;
+        k += 1;
+    }
+}
+
+// The output buffer is distinct from the input. All workspaces are overwritten
+// before use. The queue prefix is the cluster in discovery order.
+#[total]
+pub fn wolff(
+    w: usize,
+    n: usize,
+    seed: usize,
+    s: &[bool],
+    bonds: &[i8],
+    threshold: u64,
+    rng: &mut [u64; 4],
+    a: &mut [bool],
+    m: &mut [usize],
+    q: &mut [usize],
+    u: &mut [bool],
+) -> (usize, i64, i64)
+    requires width { 3 ≤ w }
+    requires rows { w + w + w ≤ n }
+    requires size { n ≤ 16777216 }
+    requires rectangular { n % w ≡ 0 }
+    requires root { seed < n }
+    requires spins { length s.now ≡ n }
+    requires edges { length bonds.now ≡ 2 * n }
+    requires flags { length a.old ≡ 2 * n }
+    requires ranks { length m.old ≡ n }
+    requires capacity { length q.old ≡ n }
+    requires output { length u.old ≡ n }
+    requires probability { threshold ≤ 2 ^ 62 }
+    ensures mask { specs.activated s.now bonds.now w n rng.old (pos threshold) a.new (2 * n) }
+    ensures state { rng.new ≡ specs.skip rng.old (2 * n) }
+    ensures exact { specs.component a.new w n seed m.new }
+    ensures once { specs.indexed m.new q.new n result.0 }
+    ensures nonempty { (0 < result.0) × (result.0 ≤ n) }
+    ensures sites { specs.reflected s.now u.new m.new n }
+    ensures delta_h { result.1 ≡ specs.energy u.new bonds.now w n (2 * n) -ℤ specs.energy s.now bonds.now w n (2 * n) }
+    ensures cut { result.1 ≡ specs.boundary s.now bonds.now m.new w n (2 * n) }
+    ensures delta_m { result.2 ≡ specs.mag u.new n -ℤ specs.mag s.now n }
+    ensures flux { specs.weight s.now bonds.now w n threshold (2 * n) * specs.multiplicity s.now bonds.now w n threshold a.new (2 * n) ≡ specs.weight u.new bonds.now w n threshold (2 * n) * specs.multiplicity u.new bonds.now w n threshold a.new (2 * n) }
+    ensures reverse { specs.reflected u.new s.now m.new n }
+{
+    activate(w, n, s, bonds, threshold as i64, rng, a);
+    let t = grow(w, n, seed, a, m, q);
+    let dm = flip(s, m, u);
+    let dh = change(w, n, s, u, bonds, m);
+    (t, dh, dm)
+}
+
+// A seed trial uses the largest whole number of complete residue classes.
+// On rejection only the stream advances. Retry with that stream, never a
+// biased fallback or a fresh copy of the original seed.
+#[total]
+pub fn try_step(
+    w: usize,
+    n: usize,
+    s: &[bool],
+    bonds: &[i8],
+    threshold: u64,
+    rng: &mut [u64; 4],
+    a: &mut [bool],
+    m: &mut [usize],
+    q: &mut [usize],
+    u: &mut [bool],
+) -> (usize, usize, i64, i64)
+    requires width { 3 ≤ w }
+    requires rows { w + w + w ≤ n }
+    requires size { n ≤ 16777216 }
+    requires rectangular { n % w ≡ 0 }
+    requires spins { length s.now ≡ n }
+    requires edges { length bonds.now ≡ 2 * n }
+    requires flags { length a.old ≡ 2 * n }
+    requires ranks { length m.old ≡ n }
+    requires capacity { length q.old ≡ n }
+    requires output { length u.old ≡ n }
+    requires probability { threshold ≤ 2 ^ 62 }
+    ensures selected { result.0 ≡ specs.choose rng.old n }
+    ensures bounded { result.0 ≤ n }
+    ensures rejected { result.0 ≡ n → (rng.new ≡ specs.advance rng.old) × (result.1 ≡ 0) × (result.2 ≡ pos 0) × (result.3 ≡ pos 0) }
+    ensures untouched { result.0 ≡ n → (u.new ≡ u.old) × (q.new ≡ q.old) × (m.new ≡ m.old) × (a.new ≡ a.old) }
+    ensures mask { result.0 < n → specs.activated s.now bonds.now w n (specs.advance rng.old) (pos threshold) a.new (2 * n) }
+    ensures state { result.0 < n → rng.new ≡ specs.skip (specs.advance rng.old) (2 * n) }
+    ensures exact { result.0 < n → specs.component a.new w n result.0 m.new }
+    ensures once { result.0 < n → specs.indexed m.new q.new n result.1 }
+    ensures nonempty { result.0 < n → (0 < result.1) × (result.1 ≤ n) }
+    ensures sites { result.0 < n → specs.reflected s.now u.new m.new n }
+    ensures delta_h { result.0 < n → result.2 ≡ specs.energy u.new bonds.now w n (2 * n) -ℤ specs.energy s.now bonds.now w n (2 * n) }
+    ensures cut { result.0 < n → result.2 ≡ specs.boundary s.now bonds.now m.new w n (2 * n) }
+    ensures delta_m { result.0 < n → result.3 ≡ specs.mag u.new n -ℤ specs.mag s.now n }
+    ensures flux { result.0 < n → specs.weight s.now bonds.now w n threshold (2 * n) * specs.multiplicity s.now bonds.now w n threshold a.new (2 * n) ≡ specs.weight u.new bonds.now w n threshold (2 * n) * specs.multiplicity u.new bonds.now w n threshold a.new (2 * n) }
+    ensures reverse { result.0 < n → specs.reflected u.new s.now m.new n }
+{
+    let x = draw(rng) as u64;
+    let range = 1u64 << 62;
+    let bound = n as u64;
+    if x >= range - range % bound {
+        return (n, 0, 0, 0);
+    }
+    let seed = (x % bound) as usize;
+    let (t, de, dm) = wolff(w, n, seed, s, bonds, threshold, rng, a, m, q, u);
+    (seed, t, de, dm)
+}
+
+// A signed 4×3 rectangle. The seed component wraps across both seams.
+#[total]
+fn main() -> u8 {
+    let s = [
+        true, true, false, false, true, true, true, false, false, true, false, false,
+    ];
+    let bonds = [
+        1i8, -1, -1, 1, 0, -1, -1, -1, 1, -1, 1, 1, 1, -1, 1, 0, -1, -1, -1, -1, -1, 1, 1, -1,
+    ];
+    let mut u = [true; 12];
+    let mut m = [99usize; 12];
+    let mut q = [99usize; 12];
+    let mut a = [true; 24];
+    let mut rng = stream(42, 3);
+    let (seed, size, de, dm) = try_step(
+        4,
+        12,
+        &s,
+        &bonds,
+        3u64 << 60,
+        &mut rng,
+        &mut a,
+        &mut m,
+        &mut q,
+        &mut u,
+    );
+    if seed != 10 || size != 6 || de != -6 || dm != 4 {
+        return 1;
+    }
+    if u[0]
+        || !u[1]
+        || u[2]
+        || !u[3]
+        || u[4]
+        || !u[5]
+        || !u[6]
+        || u[7]
+        || !u[8]
+        || !u[9]
+        || !u[10]
+        || !u[11]
+    {
+        return 2;
+    }
+    if rng[0] != 6718683163400792569
+        || rng[1] != 10361937212261963631
+        || rng[2] != 17679024285373861687
+        || rng[3] != 9361244075712786051
+    {
+        return 3;
+    }
+
+    // This generator state yields the largest 62-bit draw, outside the
+    // complete residue classes for twelve sites. Keep the old output.
+    let mut retry = [1u64, 5748594724359139783, 3, 4];
+    let (site, t, dh, dz) = try_step(
+        4, 12, &s, &bonds, 0, &mut retry, &mut a, &mut m, &mut q, &mut u,
+    );
+    if site != 12 || t != 0 || dh != 0 || dz != 0 || u[0] || q[0] != 10 {
+        return 4;
+    }
+    0
+}

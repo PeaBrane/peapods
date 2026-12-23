@@ -69,6 +69,28 @@ def run(binary, data, expected):
     return elapsed
 
 
+def seeded_parity(rust, rattle, production):
+    from test_seeded import seeded_case, seeded_cases
+
+    initial = production.with_name("initial")
+    starts = [(3, 3, 0, 0), (4, 3, 2**64 - 1, 0), (3, 4, 42, 7), (5, 3, 42, 8)]
+    for h, w, root, system in starts:
+        _, expected, _ = seeded_case(h, w, root, system, True, 0, False, 0)
+        actual = subprocess.check_output(
+            [initial, str(h), str(w), str(root), str(system)], timeout=5
+        )
+        if actual != raw_draws(expected, h * w)[:32] + expected[48:]:
+            raise ValueError(f"Initialization mismatch for {root=}, {system=}")
+
+    count = 0
+    for data, expected, _ in seeded_cases():
+        run(rust, data, expected)
+        run(rattle, data, expected)
+        run(production, data, raw_draws(expected, len(expected) - 48))
+        count += 1
+    return {"native_starts": len(starts), "prefixes": count}
+
+
 def parity(rust, rattle, production, full):
     digest = hashlib.sha256()
 

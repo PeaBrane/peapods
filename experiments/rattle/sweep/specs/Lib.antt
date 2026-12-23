@@ -1,10 +1,12 @@
-from RattleIntegers.Integer use positive_part, negative_part, neg_ℤ, ltb_ℤ
-from native.Bool use ltb, eqb
-from Prim.Native.Nat use ℕ, suc, zero, ◌%◌, ◌+◌, ◌-◌, ◌*◌, ◌≤◌, ◌<◌
-from RattleIntegers.Integer use ℤ, pos, ◌+ℤ◌, ◌-ℤ◌, ◌*ℤ◌
-from native.List use get_or, set
-from std.Bool use Bool, cond, not, false
-from std.List use List
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.periodic.types use Site
+from RattleIntegers.Integer use ltb_ℤ, neg_ℤ, negative_part, pos, positive_part, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, set
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ◌≡◌
 
 abbrev pub spin : Bool → ℤ
 spin b = cond b (pos 1) (pos 0 -ℤ pos 1)
@@ -17,8 +19,9 @@ mag s zero = pos 0
 mag s (suc n) = mag s n +ℤ at s n
 
 unfoldable pub term : Bool → ℤ → ℤ
-term b j = cond (ltb 0 (positive_part j)) (spin b)
-             (cond (ltb 0 (negative_part j)) (pos 0 -ℤ spin b) (pos 0))
+term b j =
+    cond (ltb 0 (positive_part j)) (spin b)
+      (cond (ltb 0 (negative_part j)) (pos 0 -ℤ spin b) (pos 0))
 
 -- Each axis counts a bond only from its source.
 abbrev pub east : ℕ → ℕ → ℕ
@@ -47,7 +50,8 @@ abbrev pub north : ℕ → ℕ → ℕ → ℕ
 north n w i = cond (ltb i w) (i + n - w) (i - w)
 
 abbrev pub part : List Bool → List ℤ → ℕ → ℕ → ℕ → ℤ
-part s j i p q = term (get_or s q false) (get_or j i (pos 0)) +ℤ term (get_or s p false) (get_or j p (pos 0))
+part s j i p q =
+    term (get_or s q false) (get_or j i (pos 0)) +ℤ term (get_or s p false) (get_or j p (pos 0))
 
 abbrev pub field : List Bool → List ℤ → List ℤ → ℕ → ℕ → ℕ → ℤ
 field s r d w n i = part s r i (west w i) (east w i) +ℤ part s d i (north n w i) (south n w i)
@@ -57,11 +61,114 @@ abbrev pub proposal : List Bool → List ℤ → List ℤ → List ℤ → List 
 proposal s r d draws row w n i =
     let gain = neg_ℤ (at s i) *ℤ field s r d w n i in
     let threshold = get_or row (positive_part (pos 4 +ℤ gain)) (pos 0) in
-    let old = get_or s i false in
-    cond (ltb_ℤ (get_or draws i (pos 0)) threshold) (not old) old
+    let old = get_or s i false in cond (ltb_ℤ (get_or draws i (pos 0)) threshold) (not old) old
 
 abbrev pub run : List Bool → List ℤ → List ℤ → List ℤ → List ℤ → ℕ → ℕ → ℕ → List Bool
 run s r d draws row w n zero = s
 run s r d draws row w n (suc i) =
-    let before = run s r d draws row w n i in
-    set before i (proposal before r d draws row w n i)
+    let before = run s r d draws row w n i in set before i (proposal before r d draws row w n i)
+
+abbrev pub bump : ℕ → ℕ
+bump x = (x + 11400714819323198485) % 2 ^ 64
+
+abbrev pub mix : ℕ → ℕ
+mix x =
+    let y = bump x in
+    let z = bit_xor y (y / 2 ^ 30) * 13787848793156543929 % 2 ^ 64 in
+    let v = bit_xor z (z / 2 ^ 27) * 10723151780598845931 % 2 ^ 64 in bit_xor v (v / 2 ^ 31)
+
+abbrev pub seeded : ℕ → ℕ → List ℕ
+seeded root system =
+    let a = mix (bit_xor (bit_xor root 6028375832625253231) (mix system)) in
+    [ mix a ] ++ [ mix (bump a) ] ++ [ mix (bump (bump a)) ] ++ [ mix (bump (bump (bump a))) ]
+
+abbrev pub uniform : List ℕ → ℤ
+uniform state =
+    let v = (get_or state 1 0 * 5) % 2 ^ 64 in
+    let rot = (v * 2 ^ 7 + v / 2 ^ 57) % 2 ^ 64 in pos ((rot * 9 % 2 ^ 64) / 4)
+
+abbrev pub advance : List ℕ → List ℕ
+advance state =
+    let a = get_or state 0 0 in
+    let b = get_or state 1 0 in
+    let c = bit_xor (get_or state 2 0) a in
+    let d = bit_xor (get_or state 3 0) b in
+    bit_xor a d
+    ∷ bit_xor b c
+    ∷ bit_xor c (b * 2 ^ 17 % 2 ^ 64)
+    ∷ ((d * 2 ^ 45 + d / 2 ^ 19) % 2 ^ 64)
+    ∷ []
+
+abbrev pub cutoff : ℕ → Bool → Bool → ℤ
+cutoff x up gibbs = pos (cond up x (2 ^ 64) * 2 ^ 62 / cond gibbs (2 ^ 64 + x) (2 ^ 64))
+
+abbrev pub thresholds : ℕ → Bool → List ℤ
+thresholds q g =
+    let a = q * 2 ^ 48 in
+    let b = q * q * 2 ^ 32 in
+    let c = q * q * q * 2 ^ 16 in
+    let d = q * q * (q * q) in
+    cutoff d true g
+    ∷ cutoff c true g
+    ∷ cutoff b true g
+    ∷ cutoff a true g
+    ∷ cutoff (2 ^ 64) true g
+    ∷ cutoff a false g
+    ∷ cutoff b false g
+    ∷ cutoff c false g
+    ∷ cutoff d false g
+    ∷ []
+
+abbrev pub next_spin : List Bool → List ℤ → List ℤ → ℤ → List ℤ → ℕ → ℕ → ℕ → Bool
+next_spin s r d draw row w n i =
+    let gain = neg_ℤ (at s i) *ℤ field s r d w n i in
+    let threshold = get_or row (positive_part (pos 4 +ℤ gain)) (pos 0) in
+    let old = get_or s i false in cond (ltb_ℤ draw threshold) (not old) old
+
+abbrev pub prefix : List Bool → List ℤ → List ℤ → List ℕ → List ℤ → ℕ → ℕ → ℕ → List Bool × List ℕ
+prefix s r d rng row w n zero = (s, rng)
+prefix s r d rng row w n (suc i) =
+    let p = prefix s r d rng row w n i in
+    (set p.0 i (next_spin p.0 r d (uniform p.1) row w n i), advance p.1)
+
+abbrev pub repeat_sweep :
+    List Bool → List ℤ → List ℤ → List ℕ → List ℤ → ℕ → ℕ → ℕ → List Bool × List ℕ
+repeat_sweep s r d rng row w n zero = (s, rng)
+repeat_sweep s r d rng row w n (suc k) =
+    let p = repeat_sweep s r d rng row w n k in prefix p.0 r d p.1 row w n n
+
+abbrev pub start : List Bool → List ℕ → ℕ → List Bool × List ℕ
+start s rng zero = (s, rng)
+start s rng (suc i) =
+    let p = start s rng i in
+    (set p.0 i (not (ltb (positive_part (uniform p.1)) (2 ^ 61))), advance p.1)
+
+abbrev pub matches : Site → List ℤ → List ℤ → ℕ → ℕ → ℕ → Type 0
+matches t r d w n i =
+    (t.neighbor ≡ south n w i ∷ north n w i ∷ east w i ∷ west w i ∷ [])
+    × (t.coupling ≡ get_or d i (pos 0)
+          ∷ get_or d (north n w i) (pos 0)
+          ∷ get_or r i (pos 0)
+          ∷ get_or r (west w i) (pos 0)
+          ∷ [])
+    × (south n w i < n)
+    × (north n w i < n)
+    × (east w i < n)
+    × (west w i < n)
+
+abbrev pub built : List Site → List ℤ → List ℤ → ℕ → ℕ → ℕ → Type 0
+built ts r d w n k = (i : ℕ) → i < k → (t : Site) → get_elem? ts i ≡ some t → matches t r d w n i
+
+abbrev pub initial : List Bool → ℕ → ℕ → Bool → ℕ → List Bool × List ℕ
+initial s root system random n =
+    cond random (start s (seeded root system) n) (s, seeded root system)
+
+abbrev pub launched :
+    List Bool → List ℤ → List ℤ → ℕ → ℕ → Bool → ℕ → Bool → ℕ → ℕ → ℕ → List Bool × List ℕ
+launched s r d root system random q gibbs w n sweeps =
+    let z = initial s root system random n in
+    repeat_sweep z.0 r d z.1 (thresholds q gibbs) w n sweeps
+
+abbrev pub skip : List ℕ → ℕ → List ℕ
+skip rng zero = rng
+skip rng (suc i) = advance (skip rng i)

@@ -9,11 +9,8 @@ import time
 from pathlib import Path
 
 import modal
+from toolchain import ARCHIVE, ARCHIVE_URL, BAZEL, BAZEL_VERSION, COMPILER, REVISION
 
-REVISION = "3237c1496bb7566637d2bacf51c67d8c984d4e56"
-COMPILER = "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0"
-ARCHIVE = "05c736b843a8db2713e532f3c047bb35ba4d3f7d05e24341dc5c36dc4b74af8d"
-BAZEL = "7f775b54bbec487efaf0f49ccda1d2ed02cd34f582edfdd6aeeec76e39ef585c"
 HERE = Path(__file__).resolve().parent
 SWEEP = "0b274f68d5d28ce079332ced90c0dadac69f64a8869e172849193c618e2e50b4"
 app = modal.App("peapods-rattle-pilot", include_source=False)
@@ -23,11 +20,11 @@ image = (
     .apt_install("zstd", "binutils", "file", "musl-tools")
     .run_commands(
         "rustup target add x86_64-unknown-linux-musl",
-        "curl -fsSL https://releases.bazel.build/9.3.1/release/bazel-9.3.1-linux-x86_64 -o /usr/local/bin/bazel"
+        f"curl -fsSL https://releases.bazel.build/{BAZEL_VERSION}/release/bazel-{BAZEL_VERSION}-linux-x86_64 -o /usr/local/bin/bazel"
         f" && echo '{BAZEL}  /usr/local/bin/bazel' | sha256sum -c - && chmod +x /usr/local/bin/bazel",
         f"git init -q /opt/upstream && git -C /opt/upstream fetch --depth=1 https://github.com/anthropics/rattle.git {REVISION}"
         f" && git -C /opt/upstream checkout --quiet --detach {REVISION}",
-        "curl -fsSL https://github.com/CS21B043/rattle-bench/releases/download/rattle-3237c1496/rattle-3237c1496-x86_64-linux.tar.zst -o /tmp/compiler.tar.zst"
+        f"curl -fsSL {ARCHIVE_URL} -o /tmp/compiler.tar.zst"
         f" && echo '{ARCHIVE}  /tmp/compiler.tar.zst' | sha256sum -c -"
         " && mkdir /tmp/compiler && tar --zstd -xf /tmp/compiler.tar.zst --strip-components=1 -C /tmp/compiler"
         f" && echo '{COMPILER}  /tmp/compiler/rattle' | sha256sum -c -"
@@ -75,16 +72,21 @@ def run(files: dict[str, bytes], mode: str):
 
 @app.local_entrypoint()
 def main(mode: str = "probe", out: str = ""):
-    if mode not in ("probe", "contracts", "sweep", "smoke", "bench", "cold"):
+    if mode not in ("probe", "contracts", "sweep", "wolff", "smoke", "bench", "cold"):
         raise ValueError(mode)
     files = {"driver.py": (HERE / "driver.py").read_bytes()}
     if mode == "cold":
         for name in ("kernel.rs", "BUILD.bazel"):
             files[name] = (HERE / name).read_bytes()
-    if mode in ("contracts", "sweep"):
+    if mode in ("contracts", "sweep", "wolff"):
         for src in (HERE / mode).rglob("*"):
             if src.is_file() and src.suffix in {".rt", ".antt", ".bazel"}:
                 files[str(src.relative_to(HERE))] = src.read_bytes()
+    if mode == "smoke":
+        files["test_seeded.py"] = (HERE / "test_seeded.py").read_bytes()
+        files["peapods/spin-sim/src/bin/initial.rs"] = (
+            HERE / "initial.rs"
+        ).read_bytes()
     if mode in ("smoke", "bench"):
         for name in (
             "kernel.rs",

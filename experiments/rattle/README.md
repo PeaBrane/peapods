@@ -10,8 +10,9 @@ cut its elapsed time by 12–30%. The executable was 53% smaller than Rust's,
 but only one of eight workloads met the speed target against production.
 None met it against rustc compiling the same source.
 
-**Verification.** The separate [one-system sweep](sweep/src/main.rt) now
-has a checked functional proof for a runtime-sized periodic rectangle.
+**Verification.** The separate [one-system program](sweep/src/main.rt)
+has a checked functional proof from a seed and a finite acceptance parameter
+through any u32 number of sweeps on a runtime-sized periodic rectangle.
 See [what was proved](#a-whole-2d-sweep) and the [proof notes](sweep/README.md).
 
 ## Cold application builds
@@ -203,9 +204,60 @@ the sites. This proof uses physical H. The benchmark reports changes in −H.
 * The verified executable runs a 4×3 corner flip with eleven exact ties.
   [A Rust replay](test_sweep.py) separately checks the executable body,
   omitting the proof annotations, on 32 small inputs against the Python
-  oracle. No assumptions about random draw quality, threshold construction,
-  detailed balance or convergence follow from this proof. No correspondence
-  theorem covers the timed kernel, the 3D case or production Peapods.
+  oracle.
+
+### From a system seed to the final observables
+
+The same checked target also contains a single-system specialization of
+the tuned algorithm. `seeded` takes the Peapods realization seed, system
+index, initial spin and bond arrays, an initialization flag, an update
+rule, an integer weight q and a sweep count. It builds the neighbor table
+and nine thresholds and uses a cached left neighbor and a bit mask to
+update each spin. The returned tuple is (four RNG words, ΔH, ΔM, H, M).
+The final spins are written into the input buffer.
+
+* The compiler checked agreement with a [pure recurrence](sweep/specs/Lib.antt)
+  at each site of a pass and after each pass. The initial state is either
+  supplied or drawn from the system stream. The final RNG equals the
+  derived stream advanced by wh words per sweep and another wh when
+  initializing randomly. A certain acceptance still consumes a draw.
+* One initial count and the accumulated changes give the final global
+  energy and magnetization. This holds for 0 through 2³²−1 sweeps. The
+  [proof](sweep/proofs/Lib.antt) covers signed arithmetic, unsigned
+  wrapping and valid indexing under the documented preconditions.
+* q/65536 represents the weight exp(−2/T). The proof starts at this
+  rational value and covers integer floor rounding to a 2⁶² scale for
+  Metropolis and Gibbs. `simulate` can instead consume a native Peapods
+  table and RNG state. The proof does not identify the two table builders.
+
+The checked executable also runs five seeded Gibbs sweeps and checks every
+spin, all four final words and both pairs of observables. [The seeded
+tests](test_seeded.py) exercise 120 cases with an independent rational
+table and scalar recount. The local tests use rustc to run the executable
+body of the checked program with the annotations removed. They also
+enumerate all 524,296 forward/reverse pairs in the finite model. Each
+absolute single-site flux residual was below 2⁻⁶² for ideal uniform draws.
+
+The `smoke` run checked four random starts against [Peapods'
+initializer](initial.rs), comparing spins and four subsequent outputs.
+All 120 replays from the resulting fixture format matched the scalar
+oracle on the production adapter and both timed binaries. Their Rust
+and Rattle executable hashes matched the full benchmark. The [proof
+notes](sweep/README.md) explain how to repeat these checks.
+There is no correspondence theorem for
+`kernel.rs`, production Rust or 3D, and no claim of ideal randomness,
+detailed balance, mixing or convergence.
+
+## A Wolff cluster update
+
+The separate [Wolff program and proof](wolff/README.md) check a complete
+2D Ising single-cluster move. The cluster is exactly the seed component,
+the queue terminates without duplicates, and the boundary energy update
+equals the global difference. A finite detailed-balance identity holds
+for a common list of valid seed-and-mask events. The program preassigns
+bond draws. The production DFS samples lazily. Their memberships matched
+for every 3×3 mask and seed with the same active edges. The timing and
+size tables above cover single-spin sweeps only.
 
 ## What the experiment compares
 
@@ -273,6 +325,7 @@ modal run experiments/rattle/modal_pilot.py --mode cold --out tmp/rattle-pilot/c
 modal run experiments/rattle/modal_pilot.py --mode probe --out tmp/rattle-pilot/probe.json
 modal run experiments/rattle/modal_pilot.py --mode contracts --out tmp/rattle-pilot/contracts.json
 modal run experiments/rattle/modal_pilot.py --mode sweep --out tmp/rattle-pilot/proved.json
+modal run experiments/rattle/modal_pilot.py --mode wolff --out tmp/rattle-pilot/wolff.json
 modal run experiments/rattle/modal_pilot.py --mode smoke --out tmp/rattle-pilot/smoke.json
 modal run experiments/rattle/modal_pilot.py --mode bench --out tmp/rattle-pilot/bench.json
 ```
