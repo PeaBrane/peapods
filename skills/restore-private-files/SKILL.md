@@ -28,10 +28,10 @@ before any files are copied. Report conflicts without overwriting local work.
 `restore --dry-run` previews which files would be copied; it also downloads the private
 snapshot, so a separate preview repeats that download when followed by a real restore.
 
-After restoring, read `notes/AGENTS.md` for the notes' own workflow. The ledger checker and
-mathematical-status policy remain in `notes/ledger/`; this skill owns file transfer. Bulk
-witnesses and datasets may be absent from a lightweight snapshot. Treat that as local
-unavailability and leave those artifacts alone unless the user asks for them.
+Preserve conflicting SQLite side files for recovery. Never delete them to unblock restore.
+After restoring, follow `notes/AGENTS.md` and the checks in `notes/ledger/graph.md` when present.
+Keep split legacy snapshots isolated until migrated and verified. Leave missing bulk artifacts
+alone unless the user asks for them.
 
 ## Snapshot helper
 
@@ -44,10 +44,12 @@ snapshot when requested:
 
 Use an empty destination outside the source checkout. The export keeps sources, PDFs, figures,
 and small text evidence, and omits bulk computational formats, environments, caches, symlinks,
-and files already tracked publicly. Other text-like files have a 1 MiB limit. The research database
-`notes/ledger/research.sqlite` is the exception: it is always exported, copied with the SQLite
-backup API, while its WAL and journal files and the page-text cache `notes/ledger/pages.sqlite` are
-left out (rebuild that with `research.py pages --rebuild`). Review exclusions
+and files already tracked publicly. Other text-like files have a 1 MiB limit. The unified private
+`notes/ledger/research.sqlite` includes publications, graph evidence and discovery state.
+It is copied with the SQLite backup API and checked regardless of size. WAL and journal
+files and the page-text cache stay out. Rebuild the cache with `research.py pages`.
+Confirm `snapshot.json` reports `research_ledger: true` for a ledger backup.
+Never drop a separate database to unblock export. Review exclusions
 when important evidence uses an unusual format; these filters classify files by format and
 size, not scientific importance. Exporting does not commit or publish the snapshot.
 

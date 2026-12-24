@@ -88,11 +88,26 @@ SECRET_SUFFIXES = {".key", ".kdbx", ".p12", ".pem", ".pfx"}
 EXCLUDE_FILE = Path("notes/snapshot-exclude.txt")
 # Checkout-relative files snapshotted whatever their suffix, size or content. SQLite databases among them are copied
 # with the backup API, so the copy is consistent and includes committed WAL content.
-ALLOWLIST = (Path("notes/ledger/research.sqlite"),)
+LEDGER = Path("notes/ledger/research.sqlite")
+ALLOWLIST = (LEDGER,)
+RETIRED = (
+    LEDGER.with_name("publications.sqlite"),
+    LEDGER.with_name("citations.sqlite"),
+)
 # pages.sqlite is a page-text cache, rebuilt locally with `research.py pages --rebuild`.
 OMITTED_NAMES = {"pages.sqlite"}
 SQLITE_SIDE_SUFFIXES = ("-journal", "-shm", "-wal")
 SQLITE_HEADER = b"SQLite format 3\0"
+
+
+def check_sidecars(root: Path, databases: tuple[Path, ...]) -> None:
+    for database in databases:
+        for suffix in SQLITE_SIDE_SUFFIXES:
+            side = root / (str(database) + suffix)
+            if os.path.lexists(side):
+                raise ValueError(
+                    f"Preserve and reconcile SQLite side file before restore: {side}"
+                )
 
 
 def glob_regex(pattern: str) -> re.Pattern[str]:
@@ -216,6 +231,14 @@ def is_sqlite(path: Path) -> bool:
         return handle.read(len(SQLITE_HEADER)) == SQLITE_HEADER
 
 
+def validate_sqlite(db: sqlite3.Connection, source: Path) -> None:
+    if (
+        db.execute("PRAGMA integrity_check").fetchone() != ("ok",)
+        or db.execute("PRAGMA foreign_key_check").fetchone()
+    ):
+        raise ValueError(f"Invalid SQLite backup: {source}")
+
+
 def backup_sqlite(source: Path, target: Path) -> None:
     try:
         with (
@@ -224,6 +247,8 @@ def backup_sqlite(source: Path, target: Path) -> None:
         ):
             src.backup(dst)
             dst.execute("PRAGMA journal_mode=DELETE")
+            validate_sqlite(dst, target)
+            target.chmod(0o600)
     except sqlite3.Error as error:
         raise ValueError(f"SQLite backup failed: {source}: {error}") from error
 
@@ -240,6 +265,10 @@ def snapshot(
         not destination.is_dir() or any(destination.iterdir())
     ):
         raise ValueError(f"Snapshot destination must be empty: {destination}")
+    if any(os.path.lexists(root / ref) for ref in RETIRED):
+        raise ValueError(
+            "Separate ledgers present. Verify the unified migration before snapshot"
+        )
     patterns = exclude_patterns(root)
     found = {*research_files(root, snapshot=True), *allowlisted_files(root)}
     candidates = [ref for ref in sorted(found) if ref not in tracked]
@@ -248,12 +277,20 @@ def snapshot(
         for ref in candidates
         if not any(pattern.fullmatch(ref.as_posix()) for pattern in patterns)
     ]
+    if os.path.lexists(root / LEDGER) and LEDGER not in selected:
+        raise ValueError(
+            f"Snapshot would omit {LEDGER}. Check exclusions, tracked files and symlinks"
+        )
+    if not selected:
+        raise ValueError("No research files selected for snapshot")
     destination.mkdir(exist_ok=True)
     total = 0
     for ref in selected:
         target = destination / ref
         target.parent.mkdir(parents=True, exist_ok=True)
-        if ref in ALLOWLIST and is_sqlite(root / ref):
+        if ref in ALLOWLIST:
+            if not is_sqlite(root / ref):
+                raise ValueError(f"Invalid SQLite ledger: {ref}")
             backup_sqlite(root / ref, target)
         else:
             shutil.copy2(root / ref, target)
@@ -262,6 +299,7 @@ def snapshot(
         "format": 1,
         "source_repository": "PeaBrane/peapods",
         "source_commit": commit,
+        "research_ledger": LEDGER in selected,
         "files": len(selected),
         "bytes": total,
         "excluded": len(candidates) - len(selected),
@@ -285,6 +323,7 @@ def restore(
     metadata_file = source / "snapshot.json"
     if metadata_file.is_symlink():
         raise ValueError("Snapshot metadata is a symlink")
+    metadata = {}
     if metadata_file.exists():
         metadata = json.loads(metadata_file.read_text())
         if (
@@ -296,6 +335,40 @@ def restore(
     incoming = research_files(source, snapshot=False)
     if not incoming:
         raise ValueError("Snapshot contains no research files")
+    if "research_ledger" in metadata:
+        declared = metadata["research_ledger"]
+        if not isinstance(declared, bool) or any(ref in incoming for ref in RETIRED):
+            raise ValueError("Invalid ledger declaration or unexpected split database")
+        if declared and LEDGER not in incoming:
+            raise ValueError(f"Snapshot is missing its declared {LEDGER}")
+        if not declared and LEDGER in incoming:
+            raise ValueError("Files-only snapshot unexpectedly contains a ledger")
+    check_sidecars(source, (LEDGER, *RETIRED, LEDGER.with_name("pages.sqlite")))
+    if LEDGER.with_name("pages.sqlite") in incoming:
+        raise ValueError("Snapshot contains the local page cache")
+    if any(ref in incoming and not (root / ref).exists() for ref in (LEDGER, *RETIRED)):
+        check_sidecars(root, (LEDGER, *RETIRED))
+    if any(ref in incoming for ref in RETIRED) and (root / LEDGER).exists():
+        raise ValueError(
+            "Restore a split legacy snapshot only into an empty research checkout"
+        )
+    if LEDGER in incoming and any((root / ref).exists() for ref in RETIRED):
+        raise ValueError(
+            "Resolve separate local ledgers before restoring a unified snapshot"
+        )
+    if LEDGER in incoming:
+        database = source / LEDGER
+        if not is_sqlite(database):
+            raise ValueError("Expected a self-contained SQLite ledger")
+        try:
+            with closing(
+                sqlite3.connect(
+                    database.resolve().as_uri() + "?mode=ro&immutable=1", uri=True
+                )
+            ) as db:
+                validate_sqlite(db, database)
+        except sqlite3.Error as error:
+            raise ValueError(f"Invalid SQLite ledger: {error}") from error
     pending = []
     conflicts = []
     for ref in incoming:
@@ -332,19 +405,24 @@ def restore(
             target = root / ref
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source / ref, target)
+            if ref == LEDGER:
+                target.chmod(0o600)
     return len(pending), len(incoming) - len(pending)
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     commands = parser.add_subparsers(dest="command", required=True)
     export = commands.add_parser(
         "snapshot",
+        allow_abbrev=False,
         help="copy a lightweight private-file snapshot to an empty directory",
     )
     export.add_argument("destination", type=Path)
     import_command = commands.add_parser(
-        "restore", help="restore private files from the companion GitHub repo"
+        "restore",
+        allow_abbrev=False,
+        help="restore private files from the companion GitHub repo",
     )
     import_command.add_argument(
         "--dry-run",
@@ -358,8 +436,13 @@ def main() -> int:
         if args.command == "snapshot":
             commit = run("git", "rev-parse", "HEAD", cwd=root)
             count, size = snapshot(root, args.destination, tracked, commit)
+            scope = (
+                "with ledger"
+                if (args.destination / LEDGER).is_file()
+                else "files only, no ledger"
+            )
             print(
-                f"Snapshot: {count} files, {size / 1024**2:.1f} MiB in {args.destination.absolute()}"
+                f"Snapshot ({scope}): {count} files, {size / 1024**2:.1f} MiB in {args.destination.absolute()}"
             )
             return 0
         metadata = json.loads(run("gh", "api", f"repos/{REPOSITORY}"))

@@ -114,9 +114,10 @@ def test_snapshot_omits_paths_listed_in_the_exclude_file(tmp_path):
 
 
 def test_snapshot_includes_allowlisted_database_beyond_size_limit(tmp_path):
+    name = "research.sqlite"
     root = tmp_path / "project"
     write(root, "notes/proof.md")
-    database = root / "notes/ledger/research.sqlite"
+    database = root / "notes/ledger" / name
     database.parent.mkdir(parents=True)
     size = private_files.SMALL_FILE_LIMIT + 1
     with closing(sqlite3.connect(database)) as connection:
@@ -125,7 +126,7 @@ def test_snapshot_includes_allowlisted_database_beyond_size_limit(tmp_path):
         connection.commit()
     destination = tmp_path / "snapshot"
     count, total = private_files.snapshot(root, destination, set(), "test")
-    copy = destination / "notes/ledger/research.sqlite"
+    copy = destination / "notes/ledger" / name
     assert count == 2
     assert copy.stat().st_size > private_files.SMALL_FILE_LIMIT
     assert query(copy, "PRAGMA integrity_check") == [("ok",)]
@@ -136,8 +137,9 @@ def test_snapshot_includes_allowlisted_database_beyond_size_limit(tmp_path):
 
 
 def test_snapshot_copies_committed_wal_rows_into_one_self_contained_file(tmp_path):
+    name = "research.sqlite"
     root = tmp_path / "project"
-    database = root / "notes/ledger/research.sqlite"
+    database = root / "notes/ledger" / name
     database.parent.mkdir(parents=True)
     destination = tmp_path / "snapshot"
     with closing(sqlite3.connect(database)) as writer:
@@ -146,11 +148,11 @@ def test_snapshot_copies_committed_wal_rows_into_one_self_contained_file(tmp_pat
         writer.execute("CREATE TABLE claims (name TEXT)")
         writer.executemany("INSERT INTO claims VALUES (?)", [("a",), ("b",)])
         writer.commit()
-        assert (root / "notes/ledger/research.sqlite-wal").stat().st_size > 0
+        assert (root / "notes/ledger" / f"{name}-wal").stat().st_size > 0
         private_files.snapshot(root, destination, set(), "test")
     ledger = destination / "notes/ledger"
-    assert [path.name for path in ledger.iterdir()] == ["research.sqlite"]
-    copy = ledger / "research.sqlite"
+    assert [path.name for path in ledger.iterdir()] == [name]
+    copy = ledger / name
     assert query(copy, "PRAGMA journal_mode") == [("delete",)]
     assert query(copy, "PRAGMA integrity_check") == [("ok",)]
     assert query(copy, "SELECT name FROM claims ORDER BY name") == [("a",), ("b",)]
@@ -340,3 +342,127 @@ def test_cli_requires_existing_access_to_private_repository(
     monkeypatch.setattr(sys, "argv", ["private_files.py", "restore"])
     assert private_files.main() == 1
     assert not (root / "notes").exists()
+
+
+@pytest.mark.parametrize("legacy", ["publications.sqlite", "citations.sqlite"])
+def test_split_store_cannot_be_lost_or_mixed_on_sync(tmp_path, legacy):
+    root, incoming = tmp_path / "checkout", tmp_path / "snapshot"
+    write(root, "notes/ledger/research.sqlite")
+    old = write(root, "notes/ledger/" + legacy)
+    with pytest.raises(ValueError, match="Separate ledgers"):
+        private_files.snapshot(root, incoming, set(), "test")
+    assert not incoming.exists()
+    old.unlink()
+    write(incoming, "notes/ledger/" + legacy)
+    with pytest.raises(ValueError, match="legacy snapshot"):
+        private_files.restore(root, incoming, set())
+    assert not old.exists()
+
+
+def test_restore_checks_database_before_copying_siblings(tmp_path):
+    source, root = tmp_path / "snapshot", tmp_path / "checkout"
+    write(source, "notes/proof.md")
+    ledger = source / private_files.LEDGER
+    ledger.parent.mkdir()
+    with closing(sqlite3.connect(ledger)) as db:
+        db.executescript("""
+        PRAGMA foreign_keys=OFF;
+        CREATE TABLE works(id INTEGER PRIMARY KEY);
+        CREATE TABLE evidence(work INTEGER REFERENCES works);
+        INSERT INTO evidence VALUES(7);
+        """)
+    with pytest.raises(ValueError, match="Invalid SQLite"):
+        private_files.restore(root, source, set())
+    assert not root.exists()
+
+
+@pytest.mark.parametrize("suffix", ["-wal", "-shm", "-journal"])
+@pytest.mark.parametrize("incoming", [False, True])
+def test_restore_rejects_detached_sqlite_files_before_copy(tmp_path, suffix, incoming):
+    source, root = tmp_path / "snapshot", tmp_path / "project"
+    write(source, "notes/first.md")
+    ledger = (root if incoming else source) / private_files.LEDGER
+    ledger.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(ledger)) as db:
+        db.execute("CREATE TABLE records(id INTEGER PRIMARY KEY)")
+    side = write(
+        source if incoming else root,
+        str(private_files.LEDGER) + suffix,
+        "local history",
+    )
+    for preview in (True, False):
+        with pytest.raises(ValueError, match="SQLite side file"):
+            private_files.restore(root, source, set(), dry_run=preview)
+        assert not (root / "notes/first.md").exists()
+        assert not (side.parent / "research.sqlite").exists()
+        assert side.read_text() == "local history"
+
+
+@pytest.mark.parametrize("reason", ["excluded", "tracked", "symlink"])
+def test_snapshot_cannot_silently_drop_ledger(tmp_path, reason):
+    root, dest = tmp_path / "source", tmp_path / "dest"
+    write(root, "notes/other.md")
+    database = root / private_files.LEDGER
+    database.parent.mkdir()
+    with closing(sqlite3.connect(database)) as db:
+        db.execute("CREATE TABLE records(id INTEGER PRIMARY KEY)")
+    tracked = set()
+    if reason == "excluded":
+        write(root, "notes/snapshot-exclude.txt", "notes/ledger/*.sqlite\n")
+    elif reason == "tracked":
+        tracked.add(private_files.LEDGER)
+    else:
+        database.symlink_to(database.rename(root / "outside.sqlite"))
+    with pytest.raises(ValueError, match="would omit"):
+        private_files.snapshot(root, dest, tracked, "test")
+    assert not dest.exists()
+
+
+def test_restore_detects_missing_ledger_before_restoring_notes(tmp_path):
+    source, snapshot, dest = (
+        tmp_path / "source",
+        tmp_path / "backup",
+        tmp_path / "checkout",
+    )
+    write(source, "notes/essay.md")
+    db = source / private_files.LEDGER
+    db.parent.mkdir()
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute("CREATE TABLE records(id INTEGER PRIMARY KEY)")
+    private_files.snapshot(source, snapshot, set(), "test")
+    (snapshot / private_files.LEDGER).unlink()
+    with pytest.raises(ValueError, match="missing its declared"):
+        private_files.restore(dest, snapshot, set())
+    assert not dest.exists()
+
+
+def test_files_only_snapshot_cannot_silently_install_an_added_ledger(tmp_path):
+    source, snapshot, dest = (
+        tmp_path / "source",
+        tmp_path / "backup",
+        tmp_path / "checkout",
+    )
+    write(source, "notes/essay.md")
+    private_files.snapshot(source, snapshot, set(), "test")
+    ledger = snapshot / private_files.LEDGER
+    ledger.parent.mkdir()
+    with closing(sqlite3.connect(ledger)) as db:
+        db.execute("CREATE TABLE records(id INTEGER PRIMARY KEY)")
+    with pytest.raises(ValueError, match="Files-only"):
+        private_files.restore(dest, snapshot, set())
+    assert not dest.exists()
+
+
+@pytest.mark.parametrize("declared", [0, 1, "true", None, False, True])
+def test_restore_rejects_malformed_or_split_current_manifest(tmp_path, declared):
+    source, root = make_snapshot(tmp_path / "incoming"), tmp_path / "project"
+    manifest = source / "snapshot.json"
+    data = json.loads(manifest.read_text())
+    data["research_ledger"] = declared
+    manifest.write_text(json.dumps(data))
+    write(source, "notes/first.md")
+    if isinstance(declared, bool):
+        write(source, "notes/ledger/publications.sqlite")
+    with pytest.raises(ValueError, match="Invalid ledger declaration"):
+        private_files.restore(root, source, set())
+    assert not root.exists()
