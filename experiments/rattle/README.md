@@ -358,11 +358,20 @@ native starts. Separate unit tests cover the cluster replays and exact
 small transition matrices. These jobs use GitHub runners without Modal
 credentials. Timing and mutation checks stay in the manual pilot.
 
+Pushes to `main` reuse Bazel's disk and repository caches when the runner
+has at least 20 GiB free for the cache and a fresh build. The GitHub
+cache key includes the runner architecture and hashes of the toolchain
+pins and build script. Bazel checks the inputs of each action, including
+the proof sources. The job requests the intermediate `.verdict` files
+even on cache hits and compares them with all five executables. A manual
+workflow run or pull request starts with an empty cache.
+
 To run the workflow locally, use x86-64 Linux with AVX2, Rust 1.90.0 with
 the musl target, Python 3.11 or later, Git, curl, tar and zstd. Run the
 unit tests below followed by `.venv/bin/python -B -u experiments/rattle/ci.py`.
 The script downloads the pinned toolchain into a temporary directory and
-runs Bazel in batch mode.
+runs Bazel in batch mode. Set `RATTLE_BAZEL_CACHE` to a dedicated trusted
+directory outside the checkout to reuse build actions across local runs.
 
 ## Reproduction
 

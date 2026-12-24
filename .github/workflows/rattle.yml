@@ -41,5 +41,26 @@ jobs:
       - name: Scalar and Rust replays
         run: .venv/bin/python -B -m unittest discover -s experiments/rattle -v
 
+      # The cache alone expands to 8.4 GiB. Leave room for a cold build alongside it.
+      - name: Check disk space for Bazel caching
+        id: cache-space
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          available=$(df -Pk "$RUNNER_TEMP" | awk 'END {print $4}')
+          if (( available >= 20 * 1024 * 1024 )); then
+            echo "directory=$RUNNER_TEMP/rattle-bazel" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Less than 20 GiB free. Running without a persistent Bazel cache."
+          fi
+
+      - name: Reuse Bazel actions and downloads
+        if: steps.cache-space.outputs.directory != ''
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.cache-space.outputs.directory }}
+          key: rattle-v1-ubuntu24-${{ runner.arch }}-${{ hashFiles('experiments/rattle/toolchain.py', 'experiments/rattle/ci.py') }}
+
       - name: Compare checked Rattle, same-source Rust and production spin-sim
+        env:
+          RATTLE_BAZEL_CACHE: ${{ steps.cache-space.outputs.directory }}
         run: .venv/bin/python -B -u experiments/rattle/ci.py

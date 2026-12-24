@@ -1,6 +1,7 @@
 """Replay the current checkout against a checked Rattle build on x86-64 Linux."""
 
 import hashlib
+import os
 import shutil
 import subprocess
 import tempfile
@@ -26,7 +27,7 @@ def verify(file, digest):
         raise ValueError(f"{file} SHA-256 mismatch: expected {digest}, got {actual}")
 
 
-def build_kernels(tmp):
+def build_kernels(tmp, cache=None):
     run("git", "init", "-q", "upstream")
     url = "https://github.com/anthropics/rattle.git"
     run("git", "-C", "upstream", "fetch", "--depth=1", url, REVISION)
@@ -70,6 +71,12 @@ def build_kernels(tmp):
                     dst = Path("checks") / src.relative_to(HERE)
                     dst.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copyfile(src, dst)
+        cache_flags = []
+        if cache is not None:
+            cache_flags = [
+                f"--disk_cache={cache / 'actions'}",
+                f"--repository_cache={cache / 'repos'}",
+            ]
         # Each proof action already runs multiple threads and can use several GiB.
         run(
             bazel,
@@ -78,6 +85,7 @@ def build_kernels(tmp):
             "build",
             "--jobs=1",
             "--spawn_strategy=local",
+            *cache_flags,
             # A cache hit normally materializes only the published executable.
             r"--remote_download_regex=.*\.verdict$",
             "--nokeep_going",
@@ -123,9 +131,11 @@ def build_production():
 def main():
     if "avx2" not in Path("/proc/cpuinfo").read_text().split():
         raise RuntimeError("Rattle requires AVX2")
+    cache = os.environ.get("RATTLE_BAZEL_CACHE")
+    cache_dir = Path(cache).resolve() if cache else None
     with tempfile.TemporaryDirectory() as work, chdir(work):
         tmp = Path.cwd()
-        build_kernels(tmp)
+        build_kernels(tmp, cache_dir)
         build_production()
         binaries = (tmp / "rust", tmp / "rattle", tmp / "target/release/production")
         print("Sweep parity", parity(*binaries, full=True))
