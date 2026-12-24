@@ -2,6 +2,9 @@
 
 - Build Rust: `VIRTUAL_ENV=.venv .venv/bin/maturin develop --release`
 - Paper PDFs and algorithm notes in `refs/`, own write-ups in `notes/` (both gitignored) — see `refs/README.md`
+- Use `$audit` for mathematical research, including theorem discovery, proof swarms, verification, and long research campaigns. Follow its research workflow in the selected checkout. Reserve `$campaign` for software development campaigns or an explicit user request.
+- Before a proof attempt or reporting a problem open, follow `notes/AGENTS.md`. Search the results ledger by statement and reconcile any target ID with `.venv/bin/python notes/ledger/research.py reconcile ID`. Recheck from the result side when a proof lands.
+- For citation discovery, impact or research intake, follow the recording and handoff rules in `notes/AGENTS.md`. The coordinator or one assigned writer records material findings promptly via `research.py` and verifies the affected rows. See `notes/ledger/graph.md` for scoped queries.
 - When unsure about an algorithm or physics claim, check `refs/` and `notes/` first; only fall back to web search if they don't cover it
 - For restoring private project files, use the [restore-private-files skill](skills/restore-private-files/SKILL.md). Read `notes/AGENTS.md` after restoration for ledger maintenance and artifact-availability policy.
 
