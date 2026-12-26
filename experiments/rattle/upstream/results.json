@@ -1,0 +1,373 @@
+{
+  "runtime": "unproved",
+  "peapods_base": "a98c6467c3698eee2d8e7a5c1f1b631114fbd8ef",
+  "toolchain": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+  "compiler_sha256": "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0",
+  "upstream": {
+    "parallel": [
+      "alexvresearch/rattle-parallel",
+      "6a96f12363c6b198b5b9f506dfb71530c3a24db4",
+      "ef5deeea8b72258dde3957611481585d0133c846193463df827fadca654ff215"
+    ],
+    "rand": [
+      "PraxisGrove/rattle-rand",
+      "591bf1a4521b8908aacb0092309779397eba5938",
+      "22c5ca3ec5dae63201565524ef03bc92915134dd7e0425746a767454e8ddc864"
+    ]
+  },
+  "inputs_sha256": {
+    "run.py": "e48c6de83b214741d7fa02e2212bc2a6e2d626b074ffe82b2dce2531f6402f80",
+    "client/MODULE.bazel": "752c161b7b4cdf89e9968e5bd2af262333f71536a448f810635a41e739abff4e",
+    "client/BUILD.bazel": "5c4267dcc112f91ff2f05e8678d637731de722b09d00a90044ca12f4d4f3c1c0",
+    "client/src/main.rs": "328979bf5764ff38abe3f73eac914ccb3b2a34cd4eefa8b3d9b876e64a032e34",
+    "client/src/kernel.rs": "542671c7cd55cecee5799429817fa71ca84ff7dd2a82b8f582f72d622c102484",
+    "rust/spin-sim/src/bin/replicas/main.rs": "3bc12a726b11fefb4d15e0f66f8ca092193759a88f900b98356450cfe351089c",
+    "rust/Cargo.lock": "f1c599823e7395a5efd6fdb187c96bb6b22787d70cf64a8029f1bdf02099ca1f",
+    "rust/spin-sim/src/mcmc/sweep.rs": "9698c3e18ea5aa584138734d39f878e368d135911578a5eb7a06ad717a61f9ab"
+  },
+  "executables_sha256": {
+    "rust": "30791125f30781e748a5ec221ce53ece8d401cc47e7a6a45db1b41e22c7f47cf",
+    "rattle": "6ccda845849bb8bcbd27dc9c9ad516044d5f4384f6d4bca4f6e33d51f6dec514"
+  },
+  "placement": {
+    "model": "unknown",
+    "allowed": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "selected": [
+      0,
+      1,
+      2,
+      3
+    ]
+  },
+  "case_fields": [
+    "replicas",
+    "width",
+    "height",
+    "sweeps",
+    "seed",
+    "rule"
+  ],
+  "replay": [
+    {
+      "case": [
+        1,
+        7,
+        5,
+        0,
+        24301,
+        "metropolis"
+      ],
+      "sha256": "89eb27e9bc59b5792204a98371eaf31e4b65fc12a23e16a835fe74a3dbf495d2"
+    },
+    {
+      "case": [
+        1,
+        7,
+        5,
+        0,
+        24301,
+        "gibbs"
+      ],
+      "sha256": "89eb27e9bc59b5792204a98371eaf31e4b65fc12a23e16a835fe74a3dbf495d2"
+    },
+    {
+      "case": [
+        7,
+        7,
+        5,
+        1,
+        24301,
+        "metropolis"
+      ],
+      "sha256": "78d2e7bde8b5a68db8c40278cbf8521732ac157176f1d51b5840e34c2b4b4349"
+    },
+    {
+      "case": [
+        7,
+        7,
+        5,
+        1,
+        24301,
+        "gibbs"
+      ],
+      "sha256": "39f830d2a0df46ce7ad4788b01786785f8d08435870b1cd226fa43df9a4c047e"
+    },
+    {
+      "case": [
+        13,
+        7,
+        5,
+        7,
+        24301,
+        "metropolis"
+      ],
+      "sha256": "53d9e7721c9f81eac6dab039df8ee0240aea4c3681d6c7d79f4a885473996c8b"
+    },
+    {
+      "case": [
+        13,
+        7,
+        5,
+        7,
+        24301,
+        "gibbs"
+      ],
+      "sha256": "a6ec34e0743ff5882fe83480234ab608f1b865f11401daaa536fbb7fd6a14373"
+    }
+  ],
+  "timings": [
+    {
+      "case": [
+        64,
+        64,
+        64,
+        64,
+        24301,
+        "metropolis"
+      ],
+      "table": [
+        135927245242892288,
+        328053587798130688,
+        791740937133883392,
+        1910827239138656256,
+        4611686018427387904,
+        9223372036854775807,
+        9223372036854775807,
+        9223372036854775807,
+        9223372036854775807
+      ],
+      "sha256": "58ffa8f22e235e1332fcdb8afa3fa0e0f966693206e60b0e234179c135477415",
+      "aa_rayon4_ns": [
+        [
+          31281818,
+          31373058
+        ],
+        [
+          31627749,
+          31970320
+        ],
+        [
+          32874148,
+          32900179
+        ],
+        [
+          31565124,
+          31636793
+        ]
+      ],
+      "summary": {
+        "production1": {
+          "median_ms": 145.5029555,
+          "average_cpus": 0.9958505217019482
+        },
+        "production4": {
+          "median_ms": 42.0049495,
+          "average_cpus": 3.3984657525924176
+        },
+        "rayon4": {
+          "median_ms": 31.596176,
+          "average_cpus": 3.355037691763391
+        },
+        "rayon1": {
+          "median_ms": 128.4647795,
+          "average_cpus": 0.9857868065574713
+        },
+        "rattle1": {
+          "median_ms": 189.4857705,
+          "average_cpus": 0.9752567565797381
+        },
+        "rattle4": {
+          "median_ms": 49.175798,
+          "average_cpus": 3.7324704636670694
+        }
+      },
+      "rattle_over": {
+        "rayon1": {
+          "median": 1.471279395076411,
+          "ci95": [
+            1.4534697420442906,
+            1.4909634567169168
+          ]
+        },
+        "rayon4": {
+          "median": 1.5590027541671274,
+          "ci95": [
+            1.5122899897683464,
+            1.5869551945513825
+          ]
+        },
+        "production1": {
+          "median": 1.3030475147082172,
+          "ci95": [
+            1.2842917422779228,
+            1.3239885382956258
+          ]
+        },
+        "production4": {
+          "median": 1.1711408684182085,
+          "ci95": [
+            1.159659238368601,
+            1.1862541159116933
+          ]
+        }
+      },
+      "blocks_ns": [
+        {"production1":146633030,"production4":42748376,"rayon4":31739786,"rayon1":131531418,"rattle1":192648090,"rattle4":52754932},
+        {"rayon4":32129413,"rayon1":127282164,"rattle1":186801067,"rattle4":48191384,"production1":140989604,"production4":42338618},
+        {"rattle1":195276096,"rayon1":125888198,"rayon4":31001141,"production4":41904120,"production1":139819107,"rattle4":48950342},
+        {"rayon4":30833787,"production4":42727492,"production1":141529413,"rattle4":52511614,"rattle1":190697144,"rayon1":128293029},
+        {"production1":143682409,"rattle4":49630844,"rattle1":185087968,"rayon1":129392065,"rayon4":34229105,"production4":42086001},
+        {"production1":147458138,"rattle4":48652895,"rayon1":135756634,"production4":41923898,"rattle1":190411336,"rayon4":31219993},
+        {"rayon1":129382648,"rayon4":31363254,"production4":42102292,"production1":145746960,"rattle4":49654921,"rattle1":186389992},
+        {"rayon4":31491647,"production1":145424132,"rattle4":49468847,"rayon1":130715308,"production4":42658089,"rattle1":189990745},
+        {"rattle1":184600309,"production4":41882869,"rayon1":125157424,"rattle4":47741029,"production1":142040065,"rayon4":31568700},
+        {"production4":42325177,"rattle1":188179922,"rayon4":33186334,"production1":145581779,"rattle4":47958299,"rayon1":126288596},
+        {"production4":42355866,"rayon1":125525889,"rattle4":49674689,"production1":146815589,"rayon4":31301885,"rattle1":188780701},
+        {"production4":41564104,"rayon4":31331467,"rayon1":126750790,"rattle1":188980796,"rattle4":50420397,"production1":143323785},
+        {"production4":41714905,"production1":143029864,"rattle4":48175809,"rattle1":193293552,"rayon1":128906952,"rayon4":31705769},
+        {"production1":149621035,"rayon4":33664387,"rattle1":191488955,"production4":43270585,"rayon1":128761320,"rattle4":51259004},
+        {"rattle1":197055259,"rayon4":31520812,"production1":147148992,"rattle4":52427178,"rayon1":128577125,"production4":42331314},
+        {"rattle4":48563081,"production1":152083874,"production4":41525074,"rayon4":32382649,"rayon1":130772974,"rattle1":194946372},
+        {"rattle4":51312523,"rayon1":136101339,"production4":44383928,"rattle1":193646110,"rayon4":32145507,"production1":153735921},
+        {"rattle4":50937541,"production1":142838722,"rayon4":31575268,"rattle1":188187883,"production4":39914685,"rayon1":129379269},
+        {"rayon1":127298487,"rattle4":48133724,"production1":143848181,"rayon4":30862539,"rattle1":184743031,"production4":40804190},
+        {"rayon4":31200641,"rattle1":191967851,"production4":43965480,"rayon1":125167411,"rattle4":49401254,"production1":142357315},
+        {"rayon1":126440967,"production4":40900430,"rattle1":185213387,"rayon4":32425878,"production1":149423882,"rattle4":47600901},
+        {"rattle4":48072279,"rattle1":187285793,"rayon1":127705997,"rayon4":31658053,"production4":40524436,"production1":141455751},
+        {"rattle1":184937484,"rattle4":48298958,"production1":151599325,"production4":41542679,"rayon4":31617084,"rayon1":130266810},
+        {"rayon1":128352434,"rattle1":192518603,"rattle4":48632589,"production1":146582362,"production4":40157431,"rayon4":32762603}
+      ]
+    },
+    {
+      "case": [
+        32,
+        128,
+        128,
+        32,
+        51966,
+        "gibbs"
+      ],
+      "table": [
+        132035549606182912,
+        306267211570348032,
+        675730571934040064,
+        1351033708722782208,
+        2305843009213693952,
+        3260652584582512640,
+        3935955583932301312,
+        4305418703777824768,
+        4479650614850093056
+      ],
+      "sha256": "569bd0dedd44d66198add116947f127f59556dbb391c3b7be6bf07ec1d2ac5ac",
+      "aa_rayon4_ns": [
+        [
+          32639111,
+          32564315
+        ],
+        [
+          34489888,
+          31989736
+        ],
+        [
+          32250705,
+          33111345
+        ],
+        [
+          35200304,
+          33524356
+        ]
+      ],
+      "summary": {
+        "production1": {
+          "median_ms": 147.828658,
+          "average_cpus": 0.9822057813917175
+        },
+        "production4": {
+          "median_ms": 42.336201,
+          "average_cpus": 3.2622422125012065
+        },
+        "rayon4": {
+          "median_ms": 32.4410335,
+          "average_cpus": 3.436383271906424
+        },
+        "rayon1": {
+          "median_ms": 132.0510355,
+          "average_cpus": 0.992392776446599
+        },
+        "rattle1": {
+          "median_ms": 193.675169,
+          "average_cpus": 0.9750025855295639
+        },
+        "rattle4": {
+          "median_ms": 49.942682,
+          "average_cpus": 3.740514295232352
+        }
+      },
+      "rattle_over": {
+        "rayon1": {
+          "median": 1.476153173121951,
+          "ci95": [
+            1.4428802317134972,
+            1.4949800481190645
+          ]
+        },
+        "rayon4": {
+          "median": 1.561341492262172,
+          "ci95": [
+            1.5172727183413295,
+            1.5774099753683428
+          ]
+        },
+        "production1": {
+          "median": 1.303776807638389,
+          "ci95": [
+            1.2806926095178526,
+            1.3448242319444792
+          ]
+        },
+        "production4": {
+          "median": 1.1946117242871368,
+          "ci95": [
+            1.1570266375598548,
+            1.2260999373098722
+          ]
+        }
+      },
+      "blocks_ns": [
+        {"production1":146687939,"production4":41667837,"rayon4":32396576,"rayon1":132384547,"rattle1":192596881,"rattle4":51617597},
+        {"rayon4":32388702,"rayon1":133016495,"rattle1":186552283,"rattle4":48967486,"production1":146725738,"production4":42630905},
+        {"rattle1":192418604,"rayon1":135638399,"rayon4":32454562,"production4":46910635,"production1":148066023,"rattle4":51151513},
+        {"rayon4":32427505,"production4":43809178,"production1":146153560,"rattle4":49979743,"rattle1":195770984,"rayon1":132437125},
+        {"production1":143564859,"rattle4":54603110,"rattle1":199887848,"rayon1":131583470,"rayon4":33820340,"production4":42320044},
+        {"production1":142700504,"rattle4":48775866,"rayon1":128977019,"production4":42352358,"rattle1":192087850,"rayon4":33124298},
+        {"rayon1":133733961,"rayon4":32111917,"production4":41353066,"production1":144007839,"rattle4":52051656,"rattle1":191809957},
+        {"rayon4":32413614,"production1":148623796,"rattle4":50575297,"rayon1":130246683,"production4":41248919,"rattle1":200302163},
+        {"rattle1":193108198,"production4":44379622,"rayon1":132817853,"rattle4":49490770,"production1":147731050,"rayon4":33006392},
+        {"production4":42861063,"rattle1":194016310,"rayon4":32612747,"production1":151493269,"rattle4":51380546,"rayon1":130247907},
+        {"production4":40854989,"rayon1":135068869,"rattle4":50798377,"production1":160861302,"rayon4":33196749,"rattle1":194888201},
+        {"production4":43530304,"rayon4":34337519,"rayon1":131280398,"rattle1":193953379,"rattle4":54164345,"production1":149830315},
+        {"production4":42554762,"production1":145668533,"rattle4":49508442,"rattle1":193396959,"rayon1":130414270,"rayon4":32872028},
+        {"production1":149239540,"rayon4":31711677,"rattle1":187630332,"production4":44284095,"rayon1":132889484,"rattle4":48752182},
+        {"rattle1":194271294,"rayon4":32164364,"production1":144458502,"rattle4":48802112,"rayon1":131717524,"production4":42178901},
+        {"rattle4":49905621,"production1":155148691,"production4":41141034,"rayon4":31595848,"rayon1":130025100,"rattle1":189049814},
+        {"rattle4":49849511,"rayon1":133977040,"production4":41470134,"rattle1":191634649,"rayon4":32779024,"production1":147366709},
+        {"rattle4":49850059,"production1":144348829,"rayon4":31866229,"rattle1":197036365,"production4":42383694,"rayon1":129739027},
+        {"rayon1":131635570,"rattle4":49465376,"production1":143047327,"rayon4":34616113,"rattle1":197479934,"production4":41561637},
+        {"rayon4":32951111,"rattle1":194908385,"production4":41290052,"rayon1":132907784,"rattle4":52120638,"production1":151859159},
+        {"rayon1":134429949,"production4":42813956,"rattle1":192276898,"rayon4":32259433,"production1":153933072,"rattle4":50519645},
+        {"rattle4":49713204,"rattle1":209851304,"rayon1":134140442,"rayon4":31819044,"production4":40738639,"production1":147926266},
+        {"rattle1":197606358,"rattle4":51052348,"production1":160673633,"production4":42428052,"rayon4":32174779,"rayon1":129305958},
+        {"rayon1":128995858,"rattle1":192846234,"rattle4":49073175,"production1":148366707,"production4":41222246,"rayon4":33263864}
+      ]
+    }
+  ]
+}

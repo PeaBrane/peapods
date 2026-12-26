@@ -1,0 +1,19 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Runtime only. The upstream rattle_rand library ships with proved = False.
+rattle_binary(
+    name = "replicas",
+    root = "src/main.rs",
+    srcs = ["src/main.rs", "src/kernel.rs"],
+    crate_edition = "2021",
+    o3 = True,
+    debug_assertions = False,
+    whole_program = True,
+    fallback = False,
+    proved = False,
+    deps = [
+        "@rattle//library/std",
+        "@rattle_parallel//:parallel",
+        "@rattle_rand//:rattle_rand",
+    ],
+)

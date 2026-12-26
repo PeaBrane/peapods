@@ -1,0 +1,9 @@
+module(name = "replicas")
+
+bazel_dep(name = "rattle")
+bazel_dep(name = "rattle_parallel", version = "0.3.1")
+bazel_dep(name = "rattle_rand", version = "0.1.0")
+
+local_path_override(module_name = "rattle", path = "/opt/upstream/rattle")
+local_path_override(module_name = "rattle_parallel", path = "../parallel")
+local_path_override(module_name = "rattle_rand", path = "../rand")

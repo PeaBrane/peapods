@@ -1,0 +1,120 @@
+//! Copy next to kernel.rs in spin-sim/src/bin/replicas/ on the worker.
+use rand::{RngCore, SeedableRng};
+use rand_xoshiro::{SplitMix64, Xoshiro256StarStar};
+use rayon::prelude::*;
+use spin_sim::{spins, Lattice, Realization};
+use std::time::Instant;
+
+mod kernel;
+use kernel::{emit, replica, Batch, Output};
+
+// The private sweep calls crate-visible geometry methods.
+#[allow(dead_code, unused_imports)]
+#[path = "../../geometry/mod.rs"]
+mod geometry;
+#[allow(dead_code)]
+#[path = "../../mcmc/mod.rs"]
+mod mcmc;
+#[allow(dead_code)]
+#[path = "../../parallel.rs"]
+mod parallel;
+
+use mcmc::{threshold, uniform_draw, uniform_f32};
+
+// Only the test adapter exposes the native table.
+#[allow(dead_code)]
+mod sweep {
+    include!("../../mcmc/sweep.rs");
+
+    pub(super) fn table(rule: Acceptance) -> Vec<i64> {
+        UnitCouplingLookup::new(&[], &[2.27], 2, rule)
+            .unwrap()
+            .thresholds
+    }
+}
+use sweep::{single_spin_sweep, Acceptance, UnitCouplingLookup, UnitSweepDelta};
+
+fn splitmix(x: u64) -> u64 {
+    SplitMix64::seed_from_u64(x).next_u64()
+}
+
+fn production(b: &Batch, rule: Acceptance) {
+    let lattice = Lattice::new(vec![b.height, b.width]);
+    let sweep_lattice = geometry::Lattice::new(vec![b.height, b.width]);
+    let couplings = b.bonds.iter().copied().map(f32::from).collect::<Vec<_>>();
+    let start = Instant::now();
+    let mut r = Realization::new(&lattice, couplings, &[2.27], b.count, b.seed);
+    let lookup = UnitCouplingLookup::new(&r.couplings, &r.temperatures, 2, rule).unwrap();
+    let mut deltas = vec![UnitSweepDelta::default(); b.count];
+    let mut totals = Vec::with_capacity(b.count);
+    let n = lattice.n_spins;
+    for (s, e) in r.spins.chunks_exact(n).zip(&r.energies) {
+        totals.push((
+            (e * n as f32).round() as i64,
+            s.iter().map(|&x| x as i64).sum::<i64>(),
+        ));
+    }
+    for _ in 0..b.sweeps {
+        single_spin_sweep(
+            &sweep_lattice,
+            &mut r.spins,
+            &r.couplings,
+            &r.temperatures,
+            &r.system_ids,
+            &mut r.rngs,
+            false,
+            rule,
+            Some(&lookup),
+            Some(&mut deltas),
+        );
+        for (total, delta) in totals.iter_mut().zip(&deltas) {
+            total.0 += delta.interaction;
+            total.1 += delta.magnetization;
+        }
+    }
+    let rows: Vec<_> = r
+        .spins
+        .chunks_exact(n)
+        .zip(totals)
+        .zip(&mut r.rngs)
+        .map(|((s, (interaction, magnetization)), rng)| Output {
+            spins: s.to_vec(),
+            interaction,
+            magnetization,
+            next: std::array::from_fn(|_| rng.next_u64()),
+        })
+        .collect();
+    let elapsed = start.elapsed().as_nanos();
+    emit(rayon::current_num_threads(), elapsed, &rows);
+}
+
+fn main() {
+    let args: Vec<_> = std::env::args().collect();
+    let rule = match args.last().unwrap().as_str() {
+        "metropolis" => Acceptance::Metropolis,
+        "gibbs" => Acceptance::Gibbs,
+        _ => panic!("unknown rule"),
+    };
+    if args[1] == "table" {
+        for v in sweep::table(rule) {
+            println!("{v}");
+        }
+        return;
+    }
+    let batch = Batch::read();
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(batch.workers)
+        .build_global()
+        .unwrap();
+    if args[16] == "production" {
+        production(&batch, rule);
+        return;
+    }
+    let start = Instant::now();
+    let rows: Vec<_> = (0..batch.count)
+        .into_par_iter()
+        .map(|i| replica(&batch, i))
+        .collect();
+    let elapsed = start.elapsed().as_nanos();
+    emit(rayon::current_num_threads(), elapsed, &rows);
+}
