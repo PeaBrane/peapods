@@ -1,0 +1,104 @@
+from Prim.Native.Nat use ℕ, ◌*◌, ◌<◌, ◌≤◌
+from Probability.Uniform use inRange, tapeExt, tapes
+from Rattle.cmr.crate.proofs.Ensemble use Block, transpose, valid
+from Probability.Finite use Dual, Ext, Sampler
+from Rattle.cmr.crate.proofs.Fubini use allBlocks, allBlocks_ext
+from Rattle.cmr.crate.proofs.Kernels use Board, Q
+from Rattle.cmr.crate.proofs.Matrix use matrix, matrixExt, validTape
+from Rattle.cmr.crate.proofs.Operational use
+    Input, RowInput, block_dual, columns, execute, inputs, row_inputs, rows, transfer
+from Rattle.cmr.crate.proofs.Realize use event_masks, paint_good, row_exists, row_unique
+from Rattle.cmr.crate.proofs.Trace use exchange_trace, local, read_pair
+from Rattle.cmr.specs use Returned, cycle_result, swap_slots
+from RattleIntegers.Integer use ℤ
+from native.List use length
+from std.List use List
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub bounded : ℕ → ℕ → List ℕ → Type 0
+bounded n d t = (length t ≡ 2 * n) × inRange d t
+
+abbrev pub row_domain : ℕ → RowInput → Type 0
+row_domain n t = validTape n t.0 × validTape n t.1 × bounded n (Q * Q) t.2
+
+abbrev pub domain : ℕ → ℕ → Input → Type 0
+domain n b t = row_domain n t.0 × row_domain n t.1 × bounded n b t.2 × bounded n b t.3
+
+pub row_ext : (n : ℕ) → Ext (row_domain n) (row_inputs n)
+row_ext n f g eq =
+    matrixExt n
+      (λ a. matrix n (λ b. tapes (Q * Q) (2 * n) (λ e. f (a, b, e))))
+      (λ a. matrix n (λ b. tapes (Q * Q) (2 * n) (λ e. g (a, b, e)))) λ a ha.
+    matrixExt n
+      (λ b. tapes (Q * Q) (2 * n) (λ e. f (a, b, e)))
+      (λ b. tapes (Q * Q) (2 * n) (λ e. g (a, b, e))) λ b hb.
+    tapeExt (Q * Q) (2 * n) (λ e. f (a, b, e)) (λ e. g (a, b, e))
+      (λ e he ok. eq (a, b, e) (ha, hb, (he, ok)))
+
+pub input_ext : (n b : ℕ) → Ext (domain n b) (inputs n b)
+input_ext n b f g eq =
+    let tail : (Input → ℕ) → RowInput → RowInput → ℕ =
+          λ h x y. tapes b (2 * n) (λ u. tapes b (2 * n) (λ v. h (x, y, u, v))) in
+    row_ext n (λ x. row_inputs n (tail f x)) (λ x. row_inputs n (tail g x)) λ x hx.
+    row_ext n (tail f x) (tail g x) λ y hy.
+    tapeExt b (2 * n)
+      (λ u. tapes b (2 * n) (λ v. f (x, y, u, v)))
+      (λ u. tapes b (2 * n) (λ v. g (x, y, u, v))) λ u hu iu.
+    tapeExt b (2 * n) (λ v. f (x, y, u, v)) (λ v. g (x, y, u, v))
+      (λ v hv iv. eq (x, y, u, v) (hx, hy, (hu, iu), (hv, iv)))
+
+abbrev pub decode : Returned → Block
+decode r = transpose (read_pair r.0 r.3.0, read_pair r.0 r.3.1)
+
+-- The two ranking arrays can differ between valid traversals. The decoded
+-- state, including its slot order, is uniquely determined by the tapes.
+pub unique : (j : List ℤ) (w n s k a b : ℕ) (x : Block) (t : Input) (r : Returned)
+    → Board w n → s < n → cycle_result j w n s k a b x t r
+    → decode r ≡ execute j w n s k a b x t
+unique j w n s k a b x t r board root ok =
+    let left = row_unique j w n s k a x.0 t.0.0 t.0.1 t.0.2 r.1.0 r.1.1 r.0.0
+          board root ok.0.0 ok.1 in
+    let right = row_unique j w n s k b x.1 t.1.0 t.1.1 t.1.2 r.2.0 r.2.1 r.0.1
+          board root ok.0.1 ok.2 in
+    let z = rows j w n s k a b x t in
+    let same : z ≡ r.0 = ap (λ y. (y, z.1)) left ∙ ap (λ y. (r.0.0, y)) right in
+    exchange_trace j w n a r.0 t.2 t.3 r.3 ok.3 ok.4
+    ∙ ap (λ y. columns j w n a y t) (sym same)
+
+abbrev pub Call : Type 0
+Call = Block → Input → Returned
+
+abbrev pub Implements : List ℤ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Call → Type 0
+Implements j w n s k a b call =
+    (x : Block) → valid n x → (t : Input) → domain n b t → cycle_result j w n s k a b x t (call x t)
+
+-- A witness for the shared postcondition, independent of the Rattle queue.
+abbrev pub witness : List ℤ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Call
+witness j w n s k a b x t =
+    let l = local j w n a t.0.0 t.0.1 x.0 in
+    let r = local j w n b t.1.0 t.1.1 x.1 in
+    let z = rows j w n s k a b x t in
+    (z, event_masks j w n s a l t.0.2, event_masks j w n s b r t.1.2,
+      (swap_slots z.0.0 z.1.0 j t.2 w n a 0 2, swap_slots z.0.1 z.1.1 j t.3 w n a 1 3))
+
+pub inhabited : (j : List ℤ) (w n s k a b : ℕ) → Board w n → s < n
+    → Implements j w n s k a b (witness j w n s k a b)
+inhabited j w n s k a b board root x hx t ht =
+    ((paint_good j w n s k a (local j w n a t.0.0 t.0.1 x.0) t.0.2,
+      paint_good j w n s k b (local j w n b t.1.0 t.1.1 x.1) t.1.2),
+     row_exists j w n s k a x.0 t.0.0 t.0.1 t.0.2 board root,
+     row_exists j w n s k b x.1 t.1.0 t.1.1 t.1.2 board root, refl, refl)
+
+abbrev pub observe : ℕ → ℕ → Call → Sampler Block
+observe n b call x h = inputs n b (λ t. h (decode (call x t)))
+
+pub correspondence : (j : List ℤ) (w n s k a b : ℕ) (call : Call)
+    → Board w n → s < n → Implements j w n s k a b call
+    → Dual (allBlocks n) (observe n b call) (transfer j w n s k a b)
+correspondence j w n s k a b call board root ok f h =
+    let model = execute j w n s k a b in
+    allBlocks_ext n (λ x. f x * observe n b call x h) (λ x. f x * inputs n b (λ t. h (model x t)))
+      (λ x hx. ap (λ v. f x * v)
+         (input_ext n b (λ t. h (decode (call x t))) (λ t. h (model x t))
+           (λ t ht. ap h (unique j w n s k a b x t (call x t) board root (ok x hx t ht)))))
+    ∙ block_dual j w n s k a b f h

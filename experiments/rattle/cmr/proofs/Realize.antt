@@ -1,0 +1,121 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌<◌
+from Rattle.cmr.crate.proofs.Colour use
+    Masks, Pair, clusterExact, components, good, hitExt, hitSelf, indicator, indicatorCases,
+    indicatorPoint, last, output, spins
+from Rattle.cmr.crate.proofs.Delta use flip_length
+from Rattle.cmr.crate.proofs.Execution use assign, outcome, site_move
+from Rattle.cmr.crate.proofs.Kernels use Board, change, ends, swap
+from Rattle.cmr.crate.proofs.Trace use Tape, feed, first, local, row_trace, second
+from Rattle.cmr.specs use
+    blue_cut, red_cut, row_result, site_accept, swap_accept, sweep, tape_colour, tape_edges
+from RattleIntegers.Integer use ℤ
+from native.List use get_or, get_or-append, length, lengths
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+choose_good : (n : ℕ) (b : Bool) (x y : Pair)
+    → good n x → good n y → good n (cond b x y)
+choose_good n true x y hx hy = hx
+choose_good n false x y hx hy = hy
+
+pub site_good : (j : List ℤ) (w n m : ℕ) (b : Bool) (i : ℕ) (x : Pair) (xs : List ℕ)
+    → good n x → good n (site_move j w n m b i x xs)
+site_good j w n m false i x xs hx =
+    choose_good n (site_accept x.0 j xs w n m i) (change false i x) x
+      (flip_length x.0 i ∙ hx.0, hx.1) hx
+site_good j w n m true i x xs hx =
+    choose_good n (site_accept x.1 j xs w n m i) (change true i x) x
+      (hx.0, flip_length x.1 i ∙ hx.1) hx
+
+pub assign_good : (j : List ℤ) (w n a : ℕ) (x : Pair) (xs : List ℕ)
+    → good n x → good n (assign j w n a x xs)
+assign_good j w n a x xs hx =
+    choose_good n (swap_accept x.0 x.1 j xs w n a) (swap x) x (hx.1, hx.0) hx
+
+-- Turn the pointwise output into two actual length-n lists for every tape.
+abbrev pub tabulate : ℕ → (ℕ → Bool) → List Bool
+tabulate zero f = []
+tabulate (suc n) f = tabulate n f ++ [ f n ]
+
+tab_length : (n : ℕ) (f : ℕ → Bool) → length (tabulate n f) ≡ n
+tab_length zero f = refl
+tab_length (suc n) f = grind (lengths, tab_length n f)
+
+tab_lookup : (n : ℕ) (f : ℕ → Bool) (i : ℕ) → i < n → get_or (tabulate n f) i false ≡ f i
+tab_lookup zero f i hi = absurd omega
+tab_lookup (suc n) f i hi =
+    let len = tab_length n f in
+    let final = last (tabulate n f) n (f n) len in
+    let prev : i < n → get_or (tabulate (suc n) f) i false ≡ f i =
+      λ lt. rw (get_or-append (tabulate n f) [ f n ] false i omega) (tab_lookup n f i lt) in
+    grind_qf
+
+abbrev pub event_masks : List ℤ → ℕ → ℕ → ℕ → ℕ → Pair → List ℕ → Masks
+event_masks j w n s m x e =
+    components n s (tape_edges x.0 x.1 j e w n (blue_cut m) (red_cut m) (2 * n))
+
+abbrev pub paint_pair : List ℤ → ℕ → ℕ → ℕ → ℕ → ℕ → Pair → List ℕ → Pair
+paint_pair j w n s k m x e =
+    let f = output x (event_masks j w n s m x e) k in
+    (tabulate n (λ i. (f i).0), tabulate n (λ i. (f i).1))
+
+pub paint_good : (j : List ℤ) (w n s k m : ℕ) (x : Pair) (e : List ℕ)
+    → good n (paint_pair j w n s k m x e)
+paint_good j w n s k m x e =
+    let f = output x (event_masks j w n s m x e) k in
+    (tab_length n (λ i. (f i).0), tab_length n (λ i. (f i).1))
+
+paint_lookup : (j : List ℤ) (w n s k m : ℕ) (x : Pair) (e : List ℕ)
+    → (i : ℕ) → i < n
+    → spins (paint_pair j w n s k m x e) i ≡ output x (event_masks j w n s m x e) k i
+paint_lookup j w n s k m x e i hi =
+    let f = output x (event_masks j w n s m x e) k in
+    rw (tab_lookup n (λ t. (f t).0) i hi, tab_lookup n (λ t. (f t).1) i hi) refl
+
+pub paint_event : (j : List ℤ) (w n s k m : ℕ) (x : Pair) (e : List ℕ) (y : Pair)
+    → good n y → outcome j w n s k m x y e ≡ indicator n (paint_pair j w n s k m x e) y
+paint_event j w n s k m x e y hy =
+    let z = paint_pair j w n s k m x e in
+    let f = output x (event_masks j w n s m x e) k in
+    rw (indicatorPoint n z y (paint_good j w n s k m x e) hy,
+        hitExt (spins z) f y n (paint_lookup j w n s k m x e)) refl
+
+-- The canonical masks witness the postcondition. Any other implementation
+-- satisfying it has the same destination, even when its ranks differ.
+pub row_exists : (j : List ℤ) (w n s k m : ℕ) (x : Pair) (ta tb : Tape) (e : List ℕ)
+    → Board w n → s < n
+    → let p = local j w n m ta tb x in
+      let masks = event_masks j w n s m p e in
+      let z = paint_pair j w n s k m p e in
+      row_result w n j m s k x.0 x.1 ta tb e masks.0 masks.1 z.0 z.1
+row_exists j w n s k m x ta tb e board root =
+    let a = sweep x.0 j ta w n m n in
+    let b = sweep x.1 j tb w n m n in
+    let same : local j w n m ta tb x ≡ (a, b) =
+        first j w n m ta n (feed j w n m true tb n (λ p. p)) x
+        ∙ second j w n m tb n (λ p. p) (a, x.1) in
+    let c = tape_colour a b j e w n (blue_cut m) (red_cut m) in
+    let es = tape_edges a b j e w n (blue_cut m) (red_cut m) (2 * n) in
+    let bound = ends j w n c (2 * n) board omega in
+    rw same (clusterExact false n s es root bound, clusterExact true n s es root bound,
+      paint_lookup j w n s k m (a, b) e)
+
+indicator_unique : (n : ℕ) (x z : Pair) → good n z → indicator n x z ≡ indicator n z z → x ≡ z
+indicator_unique n x z hz same =
+    let one : indicator n z z ≡ 1 = rw (indicatorPoint n z z hz hz, hitSelf z n) refl in
+    elim (indicatorCases n x z) [
+      | inl h ↦ h.0
+      | inr h ↦ absurd (omega h.1)
+    ]
+
+pub row_unique : (j : List ℤ) (w n s k m : ℕ) (x : Pair) (ta tb : Tape) (e u g : List ℕ) (z : Pair)
+    → Board w n → s < n → good n z
+    → row_result w n j m s k x.0 x.1 ta tb e u g z.0 z.1
+    → paint_pair j w n s k m (local j w n m ta tb x) e ≡ z
+row_unique j w n s k m x ta tb e u g z board root hz result =
+    let p = local j w n m ta tb x in
+    indicator_unique n (paint_pair j w n s k m p e) z hz
+      (sym (paint_event j w n s k m p e z hz)
+        ∙ row_trace j w n s k m x z ta tb e u g board root hz result z hz)

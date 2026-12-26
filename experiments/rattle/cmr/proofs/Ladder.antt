@@ -1,0 +1,175 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.cmr.crate.proofs.Colour use Fixed, Pair, good, stateExt, stateMul, stateSum, volumePos
+from Probability.Markov use reversible, volume
+from Rattle.cmr.crate.proofs.Ensemble use Block, Schedule, gibbs, mass, run, scaled, size, valid
+from Rattle.cmr.crate.proofs.Exchange use graph_mass
+from Probability.Uniform use power_positive
+from Rattle.cmr.crate.proofs.Execution use cluster_tapes, site_tapes, prepend, row_stable, swap_law, swap_tapes, sweep_pair
+from Rattle.cmr.crate.proofs.Kernels use Board, Q, edges
+from Rattle.cmr.specs use Edges
+from RattleGenerated.Prelude use ⊤
+from RattleIntegers.Integer use ℤ
+from std.Bool use Bool, false, true
+from native.Nat use mul-suc, mul_assoc, mul_comm
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub Rows : Type 0
+Rows = List Pair
+
+-- A move specifies the lower index, the seed site and the flip choice.
+abbrev pub Move : Type 0
+Move = ℕ × ℕ × ℕ
+
+abbrev pub shape : ℕ → List ℕ → Rows → Type 0
+shape n [] [] = ⊤
+shape n [] (x ∷ xs) = ⊥
+shape n (m ∷ ms) [] = ⊥
+shape n (m ∷ ms) (x ∷ xs) = good n x × shape n ms xs
+
+abbrev pub pi : Edges → List ℕ → Rows → ℕ
+pi es [] [] = 1
+pi es [] (x ∷ xs) = 0
+pi es (m ∷ ms) [] = 0
+pi es (m ∷ ms) (x ∷ xs) = mass es Q m m x * pi es ms xs
+
+abbrev pub adjacent : List ℕ → ℕ → Type 0
+adjacent [] i = ⊥
+adjacent (a ∷ []) zero = ⊥
+adjacent (a ∷ b ∷ ms) zero = (0 < a) × (a ≤ b) × (b ≤ Q)
+adjacent (m ∷ ms) (suc i) = adjacent ms i
+
+abbrev pub factor : List ℤ → ℕ → ℕ → ℕ → ℕ → List ℕ → ℕ → ℕ
+factor j w n s k [] i = 0
+factor j w n s k (a ∷ []) zero = 0
+factor j w n s k (a ∷ b ∷ ms) zero =
+    size (sweep_pair j w n s k a) (sweep_pair j w n s k b) [ swap_tapes j w n a b ]
+factor j w n s k (m ∷ ms) (suc i) = factor j w n s k ms i
+
+-- Condition on all rows outside the selected block. The input mass need
+-- not factor. Prefix and suffix are copied unchanged into every summand.
+abbrev pub hop : List ℤ → ℕ → ℕ → ℕ → ℕ → List ℕ → ℕ → (Rows → ℕ) → Rows → ℕ
+hop j w n s k [] i f ys = 0
+hop j w n s k (a ∷ []) zero f ys = 0
+hop j w n s k (a ∷ b ∷ ms) zero f [] = 0
+hop j w n s k (a ∷ b ∷ ms) zero f (x ∷ []) = 0
+hop j w n s k (a ∷ b ∷ ms) zero f (x ∷ y ∷ ys) =
+    run n (sweep_pair j w n s k a) (sweep_pair j w n s k b) [ swap_tapes j w n a b ]
+      (λ z. f (z.0 ∷ z.1 ∷ ys)) (x, y)
+hop j w n s k (m ∷ ms) (suc i) f [] = 0
+hop j w n s k (m ∷ ms) (suc i) f (x ∷ xs) =
+    hop j w n s k ms i (λ zs. f (x ∷ zs)) xs
+
+pub rotate : (a b c d : ℕ) → a * b * c * d ≡ a * c * (d * b)
+rotate a b c d = rw (mul_assoc a b c, mul_comm b c, ← mul_assoc a c,
+    mul_assoc (a * c), mul_comm b d) refl
+
+pub lift : Fixed → (j : List ℤ) (w n s k : ℕ) (ms : List ℕ) (i c : ℕ) (f : Rows → ℕ)
+    → Board w n → s < n → adjacent ms i
+    → let es = edges j w n in
+      ((xs : Rows) → shape n ms xs → f xs ≡ c * pi es ms xs)
+      → (xs : Rows) → shape n ms xs
+      → hop j w n s k ms i f xs ≡ c * factor j w n s k ms i * pi es ms xs
+lift fixed j w n s k [] i c f board root ok start ys h = absurd ok
+lift fixed j w n s k (a ∷ []) zero c f board root ok start ys h = absurd ok
+lift fixed j w n s k (a ∷ b ∷ ms) zero c f board root ok start [] h = absurd h
+lift fixed j w n s k (a ∷ b ∷ ms) zero c f board root ok start (x ∷ []) h = absurd h.1
+lift fixed j w n s k (a ∷ b ∷ ms) zero c f board root ok start (x ∷ y ∷ ys) h =
+    let es = edges j w n in
+    let d = pi es ms ys in
+    let t = swap_tapes j w n a b in
+    let pt = reversible (good n) (stateSum n) (mass es Q a b) t (stateExt n) (stateMul n)
+               (swap_law j w n a b ok.1) in
+    let init : (z : Block) → valid n z → f (z.0 ∷ z.1 ∷ ys) ≡ c * d * gibbs es Q a b z =
+          λ z hz. start (z.0 ∷ z.1 ∷ ys) (hz.0, (hz.1, h.1.1))
+            ∙ ap (λ v. c * v) (sym (mul_assoc _ _ d))
+            ∙ (rw (mul_assoc c d, mul_comm d) refl) in
+    scaled es n Q a b (sweep_pair j w n s k a) (sweep_pair j w n s k b) [ t ]
+      (c * d) (λ z. f (z.0 ∷ z.1 ∷ ys))
+      (row_stable fixed j w n s k a board root (omega (ok.1, ok.2)))
+      (row_stable fixed j w n s k b board root ok.2) (pt, tt) init (x, y) (h.0, h.1.0)
+    ∙ rotate c d _ _
+    ∙ ap (λ v. c * factor j w n s k (a ∷ b ∷ ms) 0 * v) (mul_assoc _ _ d)
+lift fixed j w n s k (m ∷ ms) (suc i) c f board root ok start [] h = absurd h
+lift fixed j w n s k (m ∷ ms) (suc i) c f board root ok start (x ∷ xs) h =
+    let es = edges j w n in
+    let d = mass es Q m m x in
+    lift fixed j w n s k ms i (c * d) (λ zs. f (x ∷ zs)) board root ok
+      (λ zs hz. start (x ∷ zs) (h.0, hz) ∙ sym (mul_assoc c d _)) xs h.1
+    ∙ rotate c d _ _
+    ∙ ap (λ v. c * factor j w n s k ms i * v) (mul_comm (pi es ms xs) d)
+
+pub positive : (a b : ℕ) → 0 < a → 0 < b → 0 < a * b
+positive a zero ha hb = absurd omega
+positive a (suc b) ha hb = rw (mul-suc a b) omega
+
+-- A fixed schedule may leave a row untouched. Require a valid temperature
+-- on every row when normalizing the Gibbs law, even for an empty schedule.
+abbrev pub grid : List ℕ → Type 0
+grid [] = ⊤
+grid (m ∷ ms) = (0 < m) × (m ≤ Q) × grid ms
+
+replica_pos : (es : Edges) (m : ℕ) (x : List Bool) → 0 < m → 0 < graph_mass x es m Q
+replica_pos es m x hm = positive _ _ (power_positive m _ hm) (power_positive Q _ omega)
+
+pub pi_pos : (es : Edges) (n : ℕ) (ms : List ℕ) → grid ms
+    → (xs : Rows) → shape n ms xs → 0 < pi es ms xs
+pi_pos es n [] ok [] h = omega
+pi_pos es n [] ok (x ∷ xs) h = absurd h
+pi_pos es n (m ∷ ms) ok [] h = absurd h
+pi_pos es n (m ∷ ms) ok (x ∷ xs) h =
+    positive _ _ (positive _ _ (replica_pos es m x.0 ok.0) (replica_pos es m x.1 ok.0))
+      (pi_pos es n ms ok.2 xs h.1)
+
+pub sweep_pos : (j : List ℤ) (w n m : ℕ) (b : Bool) (i : ℕ) (rest : Schedule)
+    → 0 < volume rest → 0 < volume (prepend j w n m b i rest)
+sweep_pos j w n m b zero rest h = h
+sweep_pos j w n m b (suc i) rest h =
+    sweep_pos j w n m b i (site_tapes j w n m b i ∷ rest)
+      (positive _ _ (power_positive Q 4 omega) h)
+
+pub row_pos : (j : List ℤ) (w n s k m : ℕ) → 0 < volume (sweep_pair j w n s k m)
+row_pos j w n s k m =
+    let t = cluster_tapes j w n s k m in
+    sweep_pos j w n m false n (prepend j w n m true n [ t ])
+      (sweep_pos j w n m true n [ t ] (positive _ 1 (volumePos (edges j w n) (Q * Q) omega) omega))
+
+pub factor_pos : (j : List ℤ) (w n s k : ℕ) (ms : List ℕ) (i : ℕ)
+    → adjacent ms i → 0 < factor j w n s k ms i
+factor_pos j w n s k [] i ok = absurd ok
+factor_pos j w n s k (a ∷ []) zero ok = absurd ok
+factor_pos j w n s k (a ∷ b ∷ ms) zero ok =
+    let hp = positive _ 1 (power_positive b (2 * n) (omega (ok.0, ok.1))) (omega) in
+    positive _ _ (positive _ _ (row_pos j w n s k a) (row_pos j w n s k b)) (positive _ _ hp hp)
+factor_pos j w n s k (m ∷ ms) (suc i) ok = factor_pos j w n s k ms i ok
+
+abbrev pub allowed : ℕ → List ℕ → List Move → Type 0
+allowed n ms [] = ⊤
+allowed n ms (t ∷ ts) =
+    adjacent ms t.0 × (t.1 < n) × (0 < t.2) × (t.2 ≤ 3) × allowed n ms ts
+
+abbrev pub draws : List ℤ → ℕ → ℕ → List ℕ → List Move → ℕ
+draws j w n ms [] = 1
+draws j w n ms (t ∷ ts) = factor j w n t.1 t.2 ms t.0 * draws j w n ms ts
+
+abbrev pub chain : List ℤ → ℕ → ℕ → List ℕ → List Move → (Rows → ℕ) → Rows → ℕ
+chain j w n ms [] f = f
+chain j w n ms (t ∷ ts) f = chain j w n ms ts (hop j w n t.1 t.2 ms t.0 f)
+
+pub draws_pos : (j : List ℤ) (w n : ℕ) (ms : List ℕ) (ts : List Move)
+    → allowed n ms ts → 0 < draws j w n ms ts
+draws_pos j w n ms [] ok = omega
+draws_pos j w n ms (t ∷ ts) ok =
+    positive _ _ (factor_pos j w n t.1 t.2 ms t.0 ok.0) (draws_pos j w n ms ts ok.4)
+
+pub compose : Fixed → (j : List ℤ) (w n : ℕ) (ms : List ℕ) (ts : List Move) (c : ℕ) (f : Rows → ℕ)
+    → Board w n → allowed n ms ts
+    → let p = pi (edges j w n) ms in
+      ((xs : Rows) → shape n ms xs → f xs ≡ c * p xs)
+      → (ys : Rows) → shape n ms ys → chain j w n ms ts f ys ≡ c * draws j w n ms ts * p ys
+compose fixed j w n ms [] c f board ok start ys h = omega (start ys h)
+compose fixed j w n ms (t ∷ ts) c f board ok start ys h =
+    let v = factor j w n t.1 t.2 ms t.0 in
+    compose fixed j w n ms ts (c * v) (hop j w n t.1 t.2 ms t.0 f) board ok.4
+      (lift fixed j w n t.1 t.2 ms t.0 c f board ok.1 ok.0 start) ys h
+    ∙ ap (λ d. d * pi (edges j w n) ms ys) (mul_assoc c v (draws j w n ms ts))

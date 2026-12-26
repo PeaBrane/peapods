@@ -1,0 +1,510 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.cmr.specs use
+    Edges, action, active, closed, exact, legal, level, live, mass, multiplicity, retains, status, updated, ways, weight
+from RattleIntegers.Integer use pos, ℤ
+from native.Bool use eqb, ltb
+from native.List use ext_get_or, get_or, get_or-append, get_or-append_right, length, lengths
+from native.Nat use mul-add, mul_assoc, mul_comm
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub Pair : Type 0
+Pair = List Bool × List Bool
+
+abbrev pub Masks : Type 0
+Masks = List ℕ × List ℕ
+
+abbrev pub Edge : Type 0
+Edge = ℕ × ℕ × ℤ × ℕ
+
+abbrev pub good : ℕ → Pair → Type 0
+good n X = (length X.0 ≡ n) × (length X.1 ≡ n)
+
+abbrev pub extend : Pair → Bool → Bool → Pair
+extend X a b = (X.0 ++ [ a ], X.1 ++ [ b ])
+
+abbrev pub four : (Pair → ℕ) → Pair → ℕ
+four f X = f (extend X false false) + f (extend X false true)
+    + f (extend X true false) + f (extend X true true)
+
+abbrev pub stateSum : ℕ → (Pair → ℕ) → ℕ
+stateSum zero f = f ([], [])
+stateSum (suc n) f = stateSum n (four f)
+
+pub stateExt : (n : ℕ) (f g : Pair → ℕ)
+    → ((X : Pair) → good n X → f X ≡ g X)
+    → stateSum n f ≡ stateSum n g
+stateExt zero f g h = h ([], []) (refl, refl)
+stateExt (suc n) f g h =
+    stateExt n (four f) (four g) λ X ok.
+      let stepAt : (a b : Bool) → f (extend X a b) ≡ g (extend X a b) =
+        λ a b. h (extend X a b) (grind lengths, grind lengths) in
+      rw (stepAt false false, stepAt false true, stepAt true false, stepAt true true) refl
+
+pub stateAdd : (n : ℕ) (f g : Pair → ℕ)
+    → stateSum n (λ X. f X + g X) ≡ stateSum n f + stateSum n g
+stateAdd zero f g = refl
+stateAdd (suc n) f g =
+    stateExt n (four (λ X. f X + g X)) (λ X. four f X + four g X) (λ X ok. omega)
+    ∙ stateAdd n (four f) (four g)
+
+pub stateMul : (n c : ℕ) (f : Pair → ℕ)
+    → stateSum n (λ X. c * f X) ≡ c * stateSum n f
+stateMul zero c f = refl
+stateMul (suc n) c f =
+    stateExt n (four (λ X. c * f X)) (λ X. c * four f X) (λ X ok. omega)
+    ∙ stateMul n c (four f)
+
+-- Tests of one configuration. True exactly when every site agrees.
+abbrev pub same : Bool → Bool → Bool
+same a b = cond a b (not b)
+
+abbrev pub test : (Bool × Bool) → Bool → Bool → Bool
+test t a b = cond (same t.0 a) (same t.1 b) false
+
+abbrev pub hit : (ℕ → Bool × Bool) → Pair → ℕ → Bool
+hit f X zero = true
+hit f X (suc n) = cond (hit f X n) (test (f n) (get_or X.0 n false) (get_or X.1 n false)) false
+
+pub hitPrefix : (f : ℕ → Bool × Bool) (X : Pair) (a b : Bool) (i : ℕ)
+    → i ≤ length X.0 → i ≤ length X.1 → hit f (extend X a b) i ≡ hit f X i
+hitPrefix f X a b zero hx hy = refl
+hitPrefix f X a b (suc i) hx hy =
+    rw (hitPrefix f X a b i omega omega, get_or-append X.0 [ a ] false i omega,
+        get_or-append X.1 [ b ] false i omega) refl
+
+pub last : (xs : List Bool) (n : ℕ) (a : Bool)
+    → length xs ≡ n → get_or (xs ++ [ a ]) n false ≡ a
+last xs n a h =
+    let diff : n - length xs ≡ 0 = omega in
+    rw (get_or-append_right xs [ a ] false n omega, diff) refl
+
+pub hitLast : (f : ℕ → Bool × Bool) (X : Pair) (a b : Bool) (n : ℕ)
+    → good n X → hit f (extend X a b) (suc n) ≡ cond (hit f X n) (test (f n) a b) false
+hitLast f X a b n h =
+    rw (hitPrefix f X a b n omega omega, last X.0 n a h.0, last X.1 n b h.1) refl
+
+pub singleton : (n c : ℕ) (f : ℕ → Bool × Bool)
+    → stateSum n (λ X. cond (hit f X n) c 0) ≡ c
+singleton zero c f = refl
+singleton (suc n) c f =
+    stateExt n (four (λ X. cond (hit f X (suc n)) c 0)) (λ X. cond (hit f X n) c 0)
+        (λ X ok. rw (hitLast f X false false n ok, hitLast f X false true n ok,
+            hitLast f X true false n ok, hitLast f X true true n ok) grind_qf)
+    ∙ singleton n c f
+
+abbrev pub output : Pair → Masks → ℕ → ℕ → Bool × Bool
+output X M k i = action (get_or X.0 i false) (get_or X.1 i false) k (live M.0 i) (live M.1 i)
+
+pub hitsUpdate : (X Y : Pair) (M : Masks) (k n : ℕ)
+    → hit (output X M k) Y n ≡ true → updated X.0 X.1 Y.0 Y.1 M.0 M.1 k n
+hitsUpdate X Y M k zero h i hi = absurd omega
+hitsUpdate X Y M k (suc n) h i hi =
+    let prev : hit (output X M k) Y n ≡ true = grind_qf in
+    let step : (get_or Y.0 n false, get_or Y.1 n false) ≡ output X M k n = grind_qf in
+    grind (hitsUpdate X Y M k n prev i)
+
+pub updateHits : (X Y : Pair) (M : Masks) (k n : ℕ)
+    → updated X.0 X.1 Y.0 Y.1 M.0 M.1 k n → hit (output X M k) Y n ≡ true
+updateHits X Y M k zero h = refl
+updateHits X Y M k (suc n) h =
+    rw (updateHits X Y M k n (λ i hi. h i omega)) (grind_qf (h n omega))
+
+pub reverseHit : (X Y : Pair) (M : Masks) (k n : ℕ)
+    → hit (output X M k) Y n ≡ hit (output Y M k) X n
+reverseHit X Y M k zero = refl
+reverseHit X Y M k (suc n) = rw (reverseHit X Y M k n) grind_qf
+
+-- Recolour the original edge slots in order. Every ternary word occurs once.
+abbrev pub paint : Edge → ℕ → Edge
+paint e c = (e.0, e.1, e.2, c)
+
+abbrev pub three : Edge → (Edges → ℕ) → Edges → ℕ
+three e f cs = f (paint e 0 ∷ cs) + f (paint e 1 ∷ cs) + f (paint e 2 ∷ cs)
+
+abbrev pub paintSum : Edges → (Edges → ℕ) → ℕ
+paintSum [] f = f []
+paintSum (e ∷ es) f = paintSum es (three e f)
+
+abbrev pub painted : Edges → Edges → Type 0
+painted [] [] = zero ≡ 0
+painted [] (c ∷ cs) = zero ≡ 1
+painted (e ∷ es) [] = zero ≡ 1
+painted (e ∷ es) (c ∷ cs) = (c ≡ paint e c.3) × (c.3 ≤ 2) × painted es cs
+
+pub paintExt : (es : Edges) (f g : Edges → ℕ)
+    → ((cs : Edges) → painted es cs → f cs ≡ g cs)
+    → paintSum es f ≡ paintSum es g
+paintExt [] f g h = h [] refl
+paintExt (e ∷ es) f g h =
+    paintExt es (three e f) (three e g) λ cs ok.
+      rw (h (paint e 0 ∷ cs) (refl, omega, ok), h (paint e 1 ∷ cs) (refl, omega, ok),
+          h (paint e 2 ∷ cs) (refl, omega, ok)) refl
+
+pub paintMul : (es : Edges) (c : ℕ) (f : Edges → ℕ)
+    → paintSum es (λ cs. c * f cs) ≡ c * paintSum es f
+paintMul [] c f = refl
+paintMul (e ∷ es) c f =
+    paintExt es (three e (λ cs. c * f cs)) (λ cs. c * three e f cs) (λ cs ok. omega)
+    ∙ paintMul es c (three e f)
+
+pub sumSwap : (es : Edges) (n : ℕ) (f : Edges → Pair → ℕ)
+    → stateSum n (λ Y. paintSum es (λ cs. f cs Y)) ≡ paintSum es (λ cs. stateSum n (f cs))
+sumSwap [] n f = refl
+sumSwap (e ∷ es) n f =
+    sumSwap es n (λ cs Y. three e (λ js. f js Y) cs)
+    ∙ paintExt es (λ cs. stateSum n (λ Y. three e (λ js. f js Y) cs))
+        (three e (λ cs. stateSum n (f cs))) λ cs ok.
+          let a = f (paint e 0 ∷ cs) in
+          let b = f (paint e 1 ∷ cs) in
+          let c = f (paint e 2 ∷ cs) in
+          rw (stateAdd n (λ Y. a Y + b Y) c, stateAdd n a b) refl
+
+abbrev pub volume : Edges → ℕ → ℕ
+volume [] d = 1
+volume (e ∷ es) d = volume es d * d
+
+pub partition : (d p r t : ℕ) → p ≤ d → r ≤ d
+    → ways d p r t 0 + ways d p r t 1 + ways d p r t 2 ≡ d
+partition d p r t bp br = grind_qf
+
+pub counts : (X : Pair) (es : Edges) (d p r : ℕ) → p ≤ d → r ≤ d
+    → paintSum es (multiplicity X.0 X.1 d p r) ≡ volume es d
+counts X [] d p r bp br = refl
+counts X (e ∷ es) d p r bp br =
+    let m = multiplicity X.0 X.1 d p r in
+    let t = status X.0 X.1 e in
+    paintExt es (three e m) (λ cs. d * m cs) (λ cs ok.
+      let total = partition d p r t bp br in
+      let split : m cs * (ways d p r t 0 + ways d p r t 1 + ways d p r t 2) ≡ m cs * d =
+        ap (λ q. m cs * q) total in
+      (rw (mul-add, mul-add) at split) ∙ mul_comm (m cs) d)
+    ∙ paintMul es d m
+    ∙ ap (λ q. d * q) (counts X es d p r bp br)
+    ∙ mul_comm d (volume es d)
+
+abbrev pub event : Pair → Pair → Edges → ℕ → ℕ → ℕ → ℕ → ℕ → (Edges → Masks) → ℕ
+event X Y cs n k d p r masks =
+    cond (hit (output X (masks cs) k) Y n) (multiplicity X.0 X.1 d p r cs) 0
+
+abbrev pub kernel : Pair → Pair → Edges → ℕ → ℕ → ℕ → ℕ → ℕ → (Edges → Masks) → ℕ
+kernel X Y es n k d p r masks = paintSum es (λ cs. event X Y cs n k d p r masks)
+
+pub row : (X : Pair) (es : Edges) (n k d p r : ℕ) (masks : Edges → Masks)
+    → p ≤ d → r ≤ d
+    → stateSum n (λ Y. kernel X Y es n k d p r masks) ≡ volume es d
+row X es n k d p r masks bp br =
+    sumSwap es n (λ cs Y. event X Y cs n k d p r masks)
+    ∙ paintExt es (λ cs. stateSum n (λ Y. event X Y cs n k d p r masks))
+        (multiplicity X.0 X.1 d p r) (λ cs ok.
+          singleton n (multiplicity X.0 X.1 d p r cs) (output X (masks cs) k))
+    ∙ counts X es d p r bp br
+
+abbrev pub Fixed : Type 0
+Fixed = (a b x y : List Bool) (u g : List ℕ) (n k d p r : ℕ) (es : Edges)
+    → p ≤ d → r ≤ d → (d - r) * (d - r) ≡ d * (d - p)
+    → legal u g n es → updated a b x y u g k n
+    → weight a b d p r es * multiplicity a b d p r es
+      ≡ weight x y d p r es * multiplicity x y d p r es
+
+pub sameWeight : (X : Pair) (d p r : ℕ) (es cs : Edges)
+    → painted es cs → weight X.0 X.1 d p r es ≡ weight X.0 X.1 d p r cs
+sameWeight X d p r [] [] ok = refl
+sameWeight X d p r [] (c ∷ cs) ok = absurd omega
+sameWeight X d p r (e ∷ es) [] ok = absurd omega
+sameWeight X d p r (e ∷ es) (c ∷ cs) ok =
+    rw (sameWeight X d p r es cs ok.2, ok.0) refl
+
+abbrev pub compatible : Edges → ℕ → (Edges → Masks) → Type 0
+compatible es n masks = (cs : Edges) → painted es cs → legal (masks cs).0 (masks cs).1 n cs
+
+pub detailed : Fixed → (X Y : Pair) (es : Edges) (n k d p r : ℕ) (masks : Edges → Masks)
+    → p ≤ d → r ≤ d → (d - r) * (d - r) ≡ d * (d - p)
+    → compatible es n masks
+    → weight X.0 X.1 d p r es * kernel X Y es n k d p r masks
+      ≡ weight Y.0 Y.1 d p r es * kernel Y X es n k d p r masks
+detailed fixed X Y es n k d p r masks bp br relation ok =
+    let x = weight X.0 X.1 d p r es in
+    let y = weight Y.0 Y.1 d p r es in
+    let f : Edges → ℕ = λ cs. event X Y cs n k d p r masks in
+    let g : Edges → ℕ = λ cs. event Y X cs n k d p r masks in
+    sym (paintMul es x f)
+    ∙ paintExt es (λ cs. x * f cs) (λ cs. y * g cs) (λ cs h.
+      let m = masks cs in
+      let sameFlux : hit (output X m k) Y n ≡ true
+          → x * multiplicity X.0 X.1 d p r cs ≡ y * multiplicity Y.0 Y.1 d p r cs =
+        λ hitXY. rw (sameWeight X d p r es cs h, sameWeight Y d p r es cs h)
+          (fixed X.0 X.1 Y.0 Y.1 m.0 m.1 n k d p r cs bp br relation (ok cs h)
+            (hitsUpdate X Y m k n hitXY)) in
+      rw (← reverseHit X Y m k n) grind_qf)
+    ∙ paintMul es y g
+
+-- A reference component computation independent of traversal order. Merge
+-- labels at the two endpoints of each active edge (blue or blue-or-red).
+abbrev pub bounded : ℕ → Edges → Type 0
+bounded n [] = n ≡ n
+bounded n (e ∷ es) = (e.0 < n) × (e.1 < n) × bounded n es
+
+abbrev pub merge : Bool → ℕ → ℕ → ℕ → ℕ
+merge useEdge a b x = cond useEdge (cond (eqb x a) b x) x
+
+abbrev pub label : Bool → Edges → ℕ → ℕ
+label grey [] i = i
+label grey (e ∷ es) i =
+    let prev = label grey es in
+    merge (active grey e.3) (prev e.0) (prev e.1) (prev i)
+
+pub mapClosed : (grey : Bool) (es : Edges) (f g : ℕ → ℕ)
+    → closed ℕ grey es f → closed ℕ grey es (λ i. g (f i))
+mapClosed grey [] f g h = refl
+mapClosed grey (e ∷ es) f g h = (λ a. ap g (h.0 a), mapClosed grey es f g h.1)
+
+pub labelClosed : (grey : Bool) (es : Edges) → closed ℕ grey es (label grey es)
+labelClosed grey [] = refl
+labelClosed grey (e ∷ es) =
+    let prev = label grey es in
+    (λ a. grind_qf, mapClosed grey es prev (merge (active grey e.3) (prev e.0) (prev e.1))
+      (labelClosed grey es))
+
+-- A merge never identifies two sites separated by a closed cut.
+pub labelSound : (grey : Bool) (es : Edges) (f : ℕ → Bool)
+    → closed Bool grey es f → (i j : ℕ) → label grey es i ≡ label grey es j → f i ≡ f j
+labelSound grey [] f h i j sameLabel = ap f sameLabel
+labelSound grey (e ∷ es) f h i j sameLabel =
+    let ih = labelSound grey es f h.1 in
+    grind_qf (ih i j, ih i e.0, ih i e.1, ih j e.0, ih j e.1, h.0)
+
+abbrev pub bits : (ℕ → Bool) → ℕ → List ℕ
+bits f zero = []
+bits f (suc i) = bits f i ++ [ cond (f i) 1 0 ]
+
+pub bitsLength : (f : ℕ → Bool) (n : ℕ) → length (bits f n) ≡ n
+bitsLength f zero = refl
+bitsLength f (suc n) = grind (bitsLength f n, lengths)
+
+pub bitsLive : (f : ℕ → Bool) (n i : ℕ) → i < n → live (bits f n) i ≡ f i
+bitsLive f zero i hi = absurd omega
+bitsLive f (suc n) i hi =
+    let v : ℕ = cond (f n) 1 0 in
+    let len = bitsLength f n in
+    let here : get_or (bits f (suc n)) n 0 ≡ v =
+      let diff : n - length (bits f n) ≡ 0 = omega in
+      rw (get_or-append_right (bits f n) [ v ] 0 n omega, diff) refl in
+    let prev : i < n → live (bits f (suc n)) i ≡ f i =
+      λ smaller. rw (get_or-append (bits f n) [ v ] 0 i omega) (bitsLive f n i smaller) in
+    grind_qf
+
+abbrev pub cluster : Bool → ℕ → ℕ → Edges → List ℕ
+cluster grey n seed es =
+    bits (λ i. eqb (label grey es i) (label grey es seed)) n
+
+abbrev pub components : ℕ → ℕ → Edges → Masks
+components n seed es = (cluster false n seed es, cluster true n seed es)
+
+pub bitsClosed : (grey : Bool) (es : Edges) (n ref : ℕ) (f : ℕ → ℕ)
+    → bounded n es → closed ℕ grey es f
+    → closed Bool grey es (live (bits (λ i. eqb (f i) ref) n))
+bitsClosed grey [] n ref f ends h = refl
+bitsClosed grey (e ∷ es) n ref f ends h =
+    let g : ℕ → Bool = λ i. eqb (f i) ref in
+    (λ a. rw (bitsLive g n e.0 ends.0, bitsLive g n e.1 ends.1, h.0 a) refl,
+      bitsClosed grey es n ref f ends.2 h.1)
+
+pub clusterExact : (grey : Bool) (n seed : ℕ) (es : Edges) → seed < n → bounded n es
+    → exact grey n seed es (cluster grey n seed es)
+clusterExact grey n seed es ok ends =
+    let l = label grey es in
+    let g : ℕ → Bool = λ i. eqb (l i) (l seed) in
+    (rw (bitsLive g n seed ok) grind_qf,
+      bitsClosed grey es n (l seed) l ends (labelClosed grey es),
+      λ f root cut i hi seen.
+        let equal : l i ≡ l seed = grind_qf (bitsLive g n i hi) in
+        labelSound grey es f cut i seed equal ∙ root)
+
+pub greyClosedBlue : (es : Edges) (f : ℕ → Bool)
+    → closed Bool true es f → closed Bool false es f
+greyClosedBlue [] f h = refl
+greyClosedBlue (e ∷ es) f h =
+    (λ a. h.0 grind_qf, greyClosedBlue es f h.1)
+
+pub nested : (n seed : ℕ) (es : Edges) (u g : List ℕ)
+    → exact false n seed es u → exact true n seed es g → retains u g n
+nested n seed es u g blue grey i hi seen =
+    let member = blue.2 (live g) grey.0 (greyClosedBlue es (live g) grey.1) i hi grind_qf in
+    grind_qf
+
+pub paintedBound : (es cs : Edges) (n : ℕ) → painted es cs → bounded n es → bounded n cs
+paintedBound [] [] n h ends = refl
+paintedBound [] (c ∷ cs) n h ends = absurd omega
+paintedBound (e ∷ es) [] n h ends = absurd omega
+paintedBound (e ∷ es) (c ∷ cs) n h ends =
+    (grind_qf, grind_qf, paintedBound es cs n h.2 ends.2)
+
+pub closedLegal : (es cs : Edges) (n : ℕ) (u g : List ℕ)
+    → painted es cs → bounded n cs
+    → closed Bool false cs (live u) → closed Bool true cs (live g) → legal u g n cs
+closedLegal [] [] n u g h ends blue grey = refl
+closedLegal [] (c ∷ cs) n u g h ends blue grey = absurd omega
+closedLegal (e ∷ es) [] n u g h ends blue grey = absurd omega
+closedLegal (e ∷ es) (c ∷ cs) n u g h ends blue grey =
+    (ends.0, ends.1, (h.1, λ a. blue.0 grind_qf, λ a. grey.0 grind_qf),
+      closedLegal es cs n u g h.2 ends.2 blue.1 grey.1)
+
+pub componentsLegal : (n seed : ℕ) (es : Edges) → seed < n → bounded n es
+    → compatible es n (components n seed)
+componentsLegal n seed es ok ends cs h =
+    let valid = paintedBound es cs n h ends in
+    let m = components n seed cs in
+    closedLegal es cs n m.0 m.1 h valid
+      (clusterExact false n seed cs ok valid).1 (clusterExact true n seed cs ok valid).1
+
+pub eager : Fixed → (X Y : Pair) (es : Edges) (n seed k d p r : ℕ)
+    → seed < n → bounded n es → p ≤ d → r ≤ d → (d - r) * (d - r) ≡ d * (d - p)
+    → weight X.0 X.1 d p r es * kernel X Y es n k d p r (components n seed)
+      ≡ weight Y.0 Y.1 d p r es * kernel Y X es n k d p r (components n seed)
+eager fixed X Y es n seed k d p r ok ends bp br relation =
+    detailed fixed X Y es n k d p r (components n seed) bp br relation
+      (componentsLegal n seed es ok ends)
+
+-- Every implementation satisfying the two least-closure contracts selects
+-- the same event, even when its discovery ranks differ from these bits.
+pub exactUnique : (grey : Bool) (n seed : ℕ) (es : Edges) (u v : List ℕ)
+    → exact grey n seed es u → exact grey n seed es v
+    → (i : ℕ) → i < n → live u i ≡ live v i
+exactUnique grey n seed es u v x y i hi =
+    grind_qf (x.2 (live v) y.0 y.1 i hi, y.2 (live u) x.0 x.1 i hi)
+
+pub transfer : (X Z : Pair) (es : Edges) (n seed k : ℕ) (u g : List ℕ)
+    → seed < n → bounded n es → exact false n seed es u → exact true n seed es g
+    → updated X.0 X.1 Z.0 Z.1 u g k n
+    → updated X.0 X.1 Z.0 Z.1 (components n seed es).0 (components n seed es).1 k n
+transfer X Z es n seed k u g ok ends blue grey spin i hi =
+    let m = components n seed es in
+    let b = exactUnique false n seed es m.0 u (clusterExact false n seed es ok ends) blue i hi in
+    let h = exactUnique true n seed es m.1 g (clusterExact true n seed es ok ends) grey i hi in
+    rw (b, h) (spin i hi)
+
+abbrev pub spins : Pair → ℕ → Bool × Bool
+spins X i = (get_or X.0 i false, get_or X.1 i false)
+
+abbrev pub point : ℕ → Pair → Pair → ℕ
+point n X Y = cond (hit (spins X) Y n) 1 0
+
+pub hitExt : (f g : ℕ → Bool × Bool) (Y : Pair) (n : ℕ)
+    → ((i : ℕ) → i < n → f i ≡ g i) → hit f Y n ≡ hit g Y n
+hitExt f g Y zero h = refl
+hitExt f g Y (suc n) h =
+    rw (hitExt f g Y n (λ i hi. h i omega), h n omega) refl
+
+pub updatedEvent : (X Z Y : Pair) (es : Edges) (n seed k : ℕ) (u g : List ℕ)
+    → seed < n → bounded n es → exact false n seed es u → exact true n seed es g
+    → updated X.0 X.1 Z.0 Z.1 u g k n
+    → cond (hit (output X (components n seed es) k) Y n) 1 0 ≡ point n Z Y
+updatedEvent X Z Y es n seed k u g ok ends blue grey spin =
+    let rule = transfer X Z es n seed k u g ok ends blue grey spin in
+    rw (hitExt (spins Z) (output X (components n seed es) k) Y n rule) refl
+
+pub hitSites : (X Y : Pair) (n : ℕ)
+    → hit (spins X) Y n ≡ true → (i : ℕ) → i < n → spins X i ≡ spins Y i
+hitSites X Y zero h i hi = absurd omega
+hitSites X Y (suc n) h i hi =
+    let prev : hit (spins X) Y n ≡ true = grind_qf in
+    let now : spins X n ≡ spins Y n = grind_qf in
+    grind (hitSites X Y n prev i)
+
+pub hitEq : (n : ℕ) (X Y : Pair) → good n X → good n Y → hit (spins X) Y n ≡ true → X ≡ Y
+hitEq n X Y hx hy hitXY =
+    let sites = hitSites X Y n hitXY in
+    let a : X.0 ≡ Y.0 = ext_get_or false X.0 Y.0 omega (λ i hi. grind_qf (sites i omega)) in
+    let b : X.1 ≡ Y.1 = ext_get_or false X.1 Y.1 omega (λ i hi. grind_qf (sites i omega)) in
+    ap (λ v. (v, X.1)) a ∙ ap (λ v. (Y.0, v)) b
+
+pub statePoint : (n : ℕ) (X : Pair) (f : Pair → ℕ) → good n X
+    → stateSum n (λ Y. f Y * point n X Y) ≡ f X
+statePoint n X f hx =
+    stateExt n (λ Y. f Y * point n X Y) (λ Y. cond (hit (spins X) Y n) (f X) 0)
+      (λ Y hy. grind_qf (hitEq n X Y hx hy))
+    ∙ singleton n (f X) (spins X)
+
+-- One signed edge. Closing it from level two has one preimage. For the
+-- reverse move it closes from level one and has two preimages.
+abbrev pub exampleFlux : ℕ → ℕ × ℕ
+exampleFlux r =
+    let X : Pair = ([ true, true ], [ true, true ]) in
+    let Y : Pair = ([ true, true ], [ false, true ]) in
+    let es : Edges = [ (0, 1, pos 1, 0) ] in
+    let m = components 2 0 in
+    (weight X.0 X.1 4 3 r es * kernel X Y es 2 1 4 3 r m,
+     weight Y.0 Y.1 4 3 r es * kernel Y X es 2 1 4 3 r m)
+
+pub calibration : exampleFlux 2 ≡ (4, 4)
+unfolding level
+calibration = refl
+
+pub volumePos : (es : Edges) (d : ℕ) → 0 < d → 0 < volume es d
+volumePos [] d posD = omega
+volumePos (e ∷ es) d posD =
+    let less = volumePos es d posD in
+    let expand : (a b : ℕ) → 0 < a → 0 < b → 0 < a * b =
+      λ a b ha hb.
+        let ea : a ≡ (a - 1) + 1 = omega in
+        let eb : b ≡ (b - 1) + 1 = omega in
+        rw (ea, eb) omega in
+    expand (volume es d) d less posD
+
+-- The generic finite measure expects equality on all lists. The n-site
+-- point test agrees with it on the support of stateSum n.
+abbrev pub eqSpins : List Bool → List Bool → Bool
+eqSpins [] [] = true
+eqSpins [] (b ∷ bs) = false
+eqSpins (a ∷ restA) [] = false
+eqSpins (a ∷ restA) (b ∷ bs) = cond (same a b) (eqSpins restA bs) false
+
+pub eqSpinsTrue : (xs ys : List Bool) → eqSpins xs ys ≡ true → xs ≡ ys
+eqSpinsTrue [] [] h = refl
+eqSpinsTrue [] (b ∷ bs) h = grind_qf
+eqSpinsTrue (a ∷ restA) [] h = grind_qf
+eqSpinsTrue (a ∷ restA) (b ∷ bs) h =
+    rw (eqSpinsTrue restA bs grind_qf) grind_qf
+
+pub eqSpinsSelf : (xs : List Bool) → eqSpins xs xs ≡ true
+eqSpinsSelf [] = refl
+eqSpinsSelf (a ∷ restA) = rw (eqSpinsSelf restA) grind_qf
+
+abbrev pub pairEq : Pair → Pair → Bool
+pairEq X Y = cond (eqSpins X.0 Y.0) (eqSpins X.1 Y.1) false
+
+abbrev pub indicator : ℕ → Pair → Pair → ℕ
+indicator n X Y = cond (pairEq X Y) 1 0
+
+pub indicatorCases : (n : ℕ) (X Y : Pair)
+    → ((X ≡ Y) × (indicator n X Y ≡ 1)) ⊎ ((X ≡ Y → ⊥) × (indicator n X Y ≡ 0))
+indicatorCases n X Y =
+    let decide : (b : Bool) → (b ≡ true) ⊎ (b ≡ false) =
+        elim [ true ↦ inl refl | false ↦ inr refl ] in
+    elim (decide (pairEq X Y)) [
+      | inl h ↦
+          let a = eqSpinsTrue X.0 Y.0 grind_qf in
+          let b = eqSpinsTrue X.1 Y.1 grind_qf in
+          inl (ap (λ v. (v, X.1)) a ∙ ap (λ v. (Y.0, v)) b, rw h refl)
+      | inr h ↦ inr (λ e. grind_qf (eqSpinsSelf X.0, eqSpinsSelf X.1), rw h refl)
+    ]
+
+pub hitSelf : (X : Pair) (n : ℕ) → hit (spins X) X n ≡ true
+hitSelf X zero = refl
+hitSelf X (suc n) = rw (hitSelf X n) grind_qf
+
+pub indicatorPoint : (n : ℕ) (X Y : Pair) → good n X → good n Y
+    → indicator n X Y ≡ point n X Y
+indicatorPoint n X Y hx hy =
+    elim (indicatorCases n X Y) [
+      | inl h ↦ rw (h.1, h.0, hitSelf Y n) refl
+      | inr h ↦ rw h.1 (grind_qf (hitEq n X Y hx hy, h.0))
+    ]
+
+pub indicatorSum : (n : ℕ) (X : Pair) → good n X → stateSum n (indicator n X) ≡ 1
+indicatorSum n X hx =
+    stateExt n (indicator n X) (point n X) (λ Y hy. indicatorPoint n X Y hx hy)
+    ∙ singleton n 1 (spins X)

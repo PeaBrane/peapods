@@ -376,6 +376,321 @@ pub fn cmr(
     (first, second, moved)
 }
 
+// Use one integer ratio throughout the sweep, cluster move and exchange.
+#[total]
+pub fn cuts(m: u64) -> (u64, u64)
+    requires unit { m ≤ 2147483648 }
+    ensures blue { result.0 ≡ specs.blue_cut m }
+    ensures red { result.1 ≡ specs.red_cut m }
+    ensures compatible { let d : ℕ = 4611686018427387904 in (d - specs.red_cut m) * (d - specs.red_cut m) ≡ d * (d - specs.blue_cut m) }
+{
+    let d = 4611686018427387904u64;
+    (d - m * m, d - m * 2147483648)
+}
+
+// A site compares words in [0, 2^31) with m. A swap compares words in [0, b) with a.
+// The cold slot has u unsatisfied edges before and v after the proposal.
+#[total]
+pub fn accept_move(a: u64, u: usize, v: usize, draws: &[u64]) -> bool
+    ensures decision { result ≡ specs.accept_prefix a (v - u) draws.now }
+{
+    let mut left = if v > u { v - u } else { 0 };
+    for &x in draws {
+        if left == 0 {
+            return true;
+        }
+        if x >= a {
+            return false;
+        }
+        left -= 1;
+    }
+    left == 0
+}
+
+// Count failed satisfaction tests. Absent slots contribute a constant in both states.
+#[total]
+fn defect(w: usize, n: usize, i: usize, d: usize, s: &[bool], bonds: &[i8], flip: bool) -> usize
+    requires width { 3 ≤ w }
+    requires rows { w + w + w ≤ n }
+    requires size { n ≤ 16777216 }
+    requires rectangular { n % w ≡ 0 }
+    requires index { (i < n) × (d < 4) }
+    requires shape { (length s.now ≡ n) × (length bonds.now ≡ 2 * n) }
+    ensures value { result ≡ specs.defect s.now bonds.now w n i d flip }
+    ensures bit { result ≤ 1 }
+{
+    let (v, e) = edge(w, n, i, d);
+    let x = if flip { !s[i] } else { s[i] };
+    if satisfied(x, s[v], bonds[e]) { 0 } else { 1 }
+}
+
+#[total]
+fn local_cost(w: usize, n: usize, i: usize, s: &[bool], bonds: &[i8], flip: bool) -> usize
+    requires width { 3 ≤ w }
+    requires rows { w + w + w ≤ n }
+    requires size { n ≤ 16777216 }
+    requires rectangular { n % w ≡ 0 }
+    requires site { i < n }
+    requires shape { (length s.now ≡ n) × (length bonds.now ≡ 2 * n) }
+    ensures value { result ≡ specs.local_cost s.now bonds.now w n i flip }
+    ensures small { result ≤ 4 }
+{
+    defect(w, n, i, 0, s, bonds, flip) + defect(w, n, i, 1, s, bonds, flip)
+        + defect(w, n, i, 2, s, bonds, flip) + defect(w, n, i, 3, s, bonds, flip)
+}
+
+// Each row contains four independent integers in [0, 2^31).
+#[total]
+pub fn metropolis(w: usize, n: usize, s: &mut [bool], bonds: &[i8], m: u64, tape: &[[u64; 4]])
+    requires width { 3 ≤ w }
+    requires rows { w + w + w ≤ n }
+    requires size { n ≤ 16777216 }
+    requires rectangular { n % w ≡ 0 }
+    requires shape { (length s.old ≡ n) × (length bonds.now ≡ 2 * n) }
+    requires draws { length tape.now ≡ n }
+    requires unit { (0 < m) × (m ≤ 2147483648) }
+    ensures path { s.new ≡ specs.sweep s.old bonds.now tape.now w n m n }
+{
+    let mut i = 0;
+    while i < n {
+        let u = local_cost(w, n, i, s, bonds, false);
+        let v = local_cost(w, n, i, s, bonds, true);
+        if accept_move(m, u, v, &tape[i]) {
+            s[i] = !s[i];
+        }
+        i += 1;
+    }
+}
+
+// Count forward slots once, including the periodic seams.
+#[total]
+pub fn defects(w: usize, n: usize, s: &[bool], bonds: &[i8]) -> usize
+    requires width { 3 ≤ w }
+    requires rows { w + w + w ≤ n }
+    requires size { n ≤ 16777216 }
+    requires rectangular { n % w ≡ 0 }
+    requires shape { (length s.now ≡ n) × (length bonds.now ≡ 2 * n) }
+    ensures value { result ≡ specs.defects s.now bonds.now w n n }
+    ensures bound { result ≤ 2 * n }
+{
+    let mut cost = 0;
+    let mut i = 0;
+    while i < n {
+        cost += defect(w, n, i, 0, s, bonds, false);
+        cost += defect(w, n, i, 2, s, bonds, false);
+        i += 1;
+    }
+    cost
+}
+
+// A successful attempt exchanges the slot assignments, without copying spins.
+// The exchange tape has alphabet [0, hot), unlike the site tape.
+#[total]
+pub fn swap_slots(
+    w: usize, n: usize, a: &[bool], b: &[bool], bonds: &[i8],
+    cold: u64, hot: u64, tape: &[u64], left: usize, right: usize,
+) -> (usize, usize)
+    requires width { 3 ≤ w }
+    requires rows { w + w + w ≤ n }
+    requires size { n ≤ 16777216 }
+    requires rectangular { n % w ≡ 0 }
+    requires shape { (length a.now ≡ n) × (length b.now ≡ n) × (length bonds.now ≡ 2 * n) }
+    requires draws { length tape.now ≡ 2 * n }
+    requires ladder { (0 < cold) × (cold ≤ hot) × (hot ≤ 2147483648) }
+    ensures assignment { result ≡ specs.swap_slots a.now b.now bonds.now tape.now w n cold left right }
+{
+    let u = defects(w, n, a, bonds);
+    let v = defects(w, n, b, bonds);
+    if accept_move(cold, u, v, tape) { (right, left) } else { (left, right) }
+}
+
+#[total]
+fn clear(m: &mut [usize])
+    ensures empty { (j : ℕ) → j < length m.new → get_or m.new j 0 ≡ 0 }
+    ensures none { specs.count m.new (length m.new) ≡ 0 }
+{
+    let mut i = 0;
+    while i < m.len() {
+        m[i] = 0;
+        i += 1;
+    }
+}
+
+#[total]
+pub fn grow(w: usize, n: usize, seed: usize, a: &[bool], m: &mut [usize], q: &mut [usize]) -> usize
+    requires width { 3 ≤ w }
+    requires rows { w + w + w ≤ n }
+    requires size { n ≤ 16777216 }
+    requires rectangular { n % w ≡ 0 }
+    requires root { seed < n }
+    requires bonds { length a.now ≡ 2 * n }
+    requires ranks { length m.old ≡ n }
+    requires capacity { length q.old ≡ n }
+    ensures exact { specs.component a.now w n seed m.new }
+    ensures once { specs.indexed m.new q.new n result }
+    ensures bounds { (0 < result) × (result ≤ n) }
+{
+    clear(m);
+    m[seed] = 1;
+    q[0] = seed;
+    let mut t = 1;
+    let mut c = 0;
+    // Four consecutive checks per queued site. Discoveries can extend t.
+    while c < 4 * t {
+        let i = q[c / 4];
+        let (j, b) = edge(w, n, i, c % 4);
+        if a[b] && m[j] == 0 {
+            q[t] = j;
+            m[j] = t + 1;
+            t += 1;
+        }
+        c += 1;
+    }
+    t
+}
+
+#[total]
+fn paint_bond(a: bool, b: bool, x: bool, y: bool, j: i8, pb: u64, pr: u64, word: u64) -> u8
+    ensures label { result ≡ specs.tape_label pb pr (specs.level a b x y j) word }
+{
+    let left = satisfied(a, x, j);
+    let right = satisfied(b, y, j);
+    if left && right && word < pb {
+        1
+    } else if left != right && word < pr {
+        2
+    } else {
+        0
+    }
+}
+
+#[total]
+fn paint_masks(
+    w: usize,
+    n: usize,
+    a: &[bool],
+    b: &[bool],
+    bonds: &[i8],
+    pb: u64,
+    pr: u64,
+    tape: &[u64],
+    ba: &mut [bool],
+    ga: &mut [bool],
+)
+    requires width { 3 ≤ w }
+    requires rows { w + w + w ≤ n }
+    requires size { n ≤ 16777216 }
+    requires rectangular { n % w ≡ 0 }
+    requires pair { (length a.now ≡ n) × (length b.now ≡ n) }
+    requires edges { length bonds.now ≡ 2 * n }
+    requires draws { length tape.now ≡ 2 * n }
+    requires masks { (length ba.old ≡ 2 * n) × (length ga.old ≡ 2 * n) }
+    ensures blue { specs.slot_mask false ba.new (specs.tape_colour a.now b.now bonds.now tape.now w n pb pr) (2 * n) }
+    ensures grey { specs.slot_mask true ga.new (specs.tape_colour a.now b.now bonds.now tape.now w n pb pr) (2 * n) }
+{
+    let mut z = 0;
+    while z < 2 * n {
+        let i = z / 2;
+        let (j, _) = edge(w, n, i, 2 * (z % 2));
+        let label = paint_bond(a[i], b[i], a[j], b[j], bonds[z], pb, pr, tape[z]);
+        ba[z] = label == 1;
+        ga[z] = label != 0;
+        z += 1;
+    }
+}
+
+// A tape position belongs to the physical bond in both searches. The two
+// components are defined using the original spins, before either flip.
+#[total]
+pub fn tape_cmr(
+    w: usize,
+    n: usize,
+    seed: usize,
+    a: &mut [bool],
+    b: &mut [bool],
+    bonds: &[i8],
+    pb: u64,
+    pr: u64,
+    k: u8,
+    tape: &[u64],
+    ba: &mut [bool],
+    ga: &mut [bool],
+    blue: &mut [usize],
+    grey: &mut [usize],
+    queue: &mut [usize],
+) -> usize
+    requires width { 3 ≤ w }
+    requires rows { w + w + w ≤ n }
+    requires size { n ≤ 16777216 }
+    requires rectangular { n % w ≡ 0 }
+    requires root { seed < n }
+    requires pair { (length a.old ≡ n) × (length b.old ≡ n) }
+    requires edges { length bonds.now ≡ 2 * n }
+    requires draws { length tape.now ≡ 2 * n }
+    requires masks { (length ba.old ≡ 2 * n) × (length ga.old ≡ 2 * n) }
+    requires marks { (length blue.old ≡ n) × (length grey.old ≡ n) }
+    requires capacity { length queue.old ≡ n }
+    requires choice { (0 < k) × (k ≤ 3) }
+    ensures blue_mask { specs.slot_mask false ba.new (specs.tape_colour a.old b.old bonds.now tape.now w n pb pr) (2 * n) }
+    ensures grey_mask { specs.slot_mask true ga.new (specs.tape_colour a.old b.old bonds.now tape.now w n pb pr) (2 * n) }
+    ensures first { specs.component ba.new w n seed blue.new }
+    ensures second { specs.component ga.new w n seed grey.new }
+    ensures blue_exact { specs.exact false n seed (specs.tape_edges a.old b.old bonds.now tape.now w n pb pr (2 * n)) blue.new }
+    ensures grey_exact { specs.exact true n seed (specs.tape_edges a.old b.old bonds.now tape.now w n pb pr (2 * n)) grey.new }
+    ensures nested { specs.retains blue.new grey.new n }
+    ensures compatible { specs.legal blue.new grey.new n (specs.tape_edges a.old b.old bonds.now tape.now w n pb pr (2 * n)) }
+    ensures spins { specs.updated a.old b.old a.new b.new blue.new grey.new k n }
+    ensures tally { result ≡ specs.moves blue.new grey.new k n }
+    ensures bounded { result ≤ n }
+{
+    paint_masks(w, n, a, b, bonds, pb, pr, tape, ba, ga);
+    let first = grow(w, n, seed, ba, blue, queue);
+    let second = grow(w, n, seed, ga, grey, queue);
+    apply(a, b, blue, grey, k)
+}
+
+// One block of an adjacent ladder pass. The four arrays start in temperature
+// order. Read the returned slot IDs to select the next cold and hot systems.
+// Each row has its own independent site and edge tapes. Queue storage is reused.
+#[total]
+pub fn cycle(
+    w: usize, n: usize, bonds: &[i8], cold: u64, hot: u64, seed: usize, k: u8,
+    a: &mut [bool], b: &mut [bool], c: &mut [bool], d: &mut [bool],
+    sa: &[[u64; 4]], sb: &[[u64; 4]], sc: &[[u64; 4]], sd: &[[u64; 4]],
+    ab: &[u64], cd: &[u64], ac: &[u64], bd: &[u64],
+    ba: &mut [bool], ga: &mut [bool], u: &mut [usize], g: &mut [usize],
+    v: &mut [usize], h: &mut [usize], queue: &mut [usize],
+) -> ((usize, usize), (usize, usize))
+    requires width { 3 ≤ w }
+    requires rows { w + w + w ≤ n }
+    requires size { n ≤ 16777216 }
+    requires rectangular { n % w ≡ 0 }
+    requires root { seed < n }
+    requires choice { (0 < k) × (k ≤ 3) }
+    requires ladder { (0 < cold) × (cold ≤ hot) × (hot ≤ 2147483648) }
+    requires edges { length bonds.now ≡ 2 * n }
+    requires spins { (length a.old ≡ n) × (length b.old ≡ n) × (length c.old ≡ n) × (length d.old ≡ n) }
+    requires sites { (length sa.now ≡ n) × (length sb.now ≡ n) × (length sc.now ≡ n) × (length sd.now ≡ n) }
+    requires colours { (length ab.now ≡ 2 * n) × (length cd.now ≡ 2 * n) }
+    requires swaps { (length ac.now ≡ 2 * n) × (length bd.now ≡ 2 * n) }
+    requires masks { (length ba.old ≡ 2 * n) × (length ga.old ≡ 2 * n) }
+    requires marks { (length u.old ≡ n) × (length g.old ≡ n) × (length v.old ≡ n) × (length h.old ≡ n) }
+    requires capacity { length queue.old ≡ n }
+    ensures execution { specs.cycle_result bonds.now w n seed k cold hot ((a.old, b.old), (c.old, d.old)) ((sa.now, sb.now, ab.now), (sc.now, sd.now, cd.now), ac.now, bd.now) (((a.new, b.new), (c.new, d.new)), (u.new, g.new), (v.new, h.new), result) }
+{
+    metropolis(w, n, a, bonds, cold, sa);
+    metropolis(w, n, b, bonds, cold, sb);
+    let (pb, pr) = cuts(cold);
+    tape_cmr(w, n, seed, a, b, bonds, pb, pr, k, ab, ba, ga, u, g, queue);
+    metropolis(w, n, c, bonds, hot, sc);
+    metropolis(w, n, d, bonds, hot, sd);
+    let (qb, qr) = cuts(hot);
+    tape_cmr(w, n, seed, c, d, bonds, qb, qr, k, cd, ba, ga, v, h, queue);
+    let first = swap_slots(w, n, a, c, bonds, cold, hot, ac, 0, 2);
+    let second = swap_slots(w, n, b, d, bonds, cold, hot, bd, 1, 3);
+    (first, second)
+}
+
 fn main() -> u8 {
     let mut a = [true; 9];
     let mut b = [true; 9];
@@ -396,6 +711,53 @@ fn main() -> u8 {
     );
     if x != 1 || y != 2 || m != 2 || grey[2] == 0 || grey[4] != 0 {
         return 1;
+    }
+    let mut u = [true; 9];
+    let mut v = [true; 9];
+    v[1] = false;
+    v[2] = false;
+    let mut ba = [true; 18];
+    let mut ga = [true; 18];
+    let mut tape = [0u64; 18];
+    let pb = 3458764513820540928u64;
+    let pr = 2305843009213693952u64;
+    tape[0] = pb - 1;
+    tape[1] = pr - 1;
+    j[2] = 1;
+    tape[2] = pr;
+    j[6] = 1;
+    tape[6] = pb;
+    let t = tape_cmr(
+        3, 9, 0, &mut u, &mut v, &j, pb, pr, 3, &tape, &mut ba, &mut ga,
+        &mut blue, &mut grey, &mut s,
+    );
+    if t != 2 || blue[3] == 0 || blue[1] != 0 || grey[2] == 0 || grey[4] != 0
+        || ba[1] || ga[2] || ga[6] || u[1] || u[2] || !v[1] || !v[2] {
+        return 2;
+    }
+    // With one present bond the cold blue cluster spans it and the hot
+    // cluster does not. The second swap tests equality at the cutoff.
+    let mut bonds = [0i8; 18];
+    bonds[1] = 1;
+    let mut one = [true; 9];
+    let mut two = [true; 9];
+    let mut three = [true; 9];
+    let mut four = [true; 9];
+    let mut v2 = [0usize; 9];
+    let mut h = [0usize; 9];
+    let sites = [[2147483647u64; 4]; 9];
+    let on = [0u64; 18];
+    let off = [4611686018427387903u64; 18];
+    let sw = [1073741824u64; 18];
+    let slots = cycle(
+        3, 9, &bonds, 1073741824, 1610612736, 0, 1,
+        &mut one, &mut two, &mut three, &mut four,
+        &sites, &sites, &sites, &sites, &on, &off, &sw, &sw,
+        &mut ba, &mut ga, &mut blue, &mut grey, &mut v2, &mut h, &mut s,
+    );
+    if slots.0.0 != 2 || slots.0.1 != 0 || slots.1.0 != 1 || slots.1.1 != 3
+        || !one[0] || one[8] || two[0] || two[1] || four[0] || !four[1] {
+        return 3;
     }
     0
 }

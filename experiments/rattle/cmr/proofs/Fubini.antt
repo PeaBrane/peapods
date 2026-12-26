@@ -1,0 +1,72 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Rattle.cmr.crate.proofs.Colour use Pair, good, extend, four, stateAdd, stateExt, stateMul, stateSum
+from Rattle.cmr.crate.proofs.Ensemble use Block, transpose, valid
+from Probability.Finite use Space, independent_ext
+from std.Bool use false, true
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+-- Move all four choices of the next two spins through one additive sum.
+four_total : {A : Type 0} (total : (A → ℕ) → ℕ)
+    (add : (f g : A → ℕ) → total (λ y. f y + g y) ≡ total f + total g)
+    (h : Pair → A → ℕ) (x : Pair)
+    → four (λ z. total (h z)) x ≡ total (λ y. four (λ z. h z y) x)
+four_total total add h x =
+    let a = h (extend x false false) in
+    let b = h (extend x false true) in
+    let c = h (extend x true false) in
+    let d = h (extend x true true) in
+    rw (add (λ y. a y + b y + c y) d, add (λ y. a y + b y) c, add a b) refl
+
+pub commute : {A : Type 0} (n : ℕ) (total : (A → ℕ) → ℕ)
+    (add : (f g : A → ℕ) → total (λ x. f x + g x) ≡ total f + total g)
+    (ext : (f g : A → ℕ) → ((x : A) → f x ≡ g x) → total f ≡ total g)
+    (h : Pair → A → ℕ)
+    → stateSum n (λ x. total (h x)) ≡ total (λ y. stateSum n (λ x. h x y))
+commute zero total add ext h = refl
+commute (suc n) total add ext h =
+    stateExt n (four (λ x. total (h x))) (λ x. total (λ y. four (λ z. h z y) x))
+      (λ x hx. four_total total add h x)
+    ∙ commute n total add ext (λ x y. four (λ z. h z y) x)
+
+abbrev pub allBlocks : ℕ → (Block → ℕ) → ℕ
+allBlocks n f = stateSum n (λ x. stateSum n (λ y. f (x, y)))
+
+pub allBlocks_ext : (n : ℕ) (f g : Block → ℕ)
+    → ((x : Block) → valid n x → f x ≡ g x)
+    → allBlocks n f ≡ allBlocks n g
+allBlocks_ext n f g h =
+    independent_ext (good n) (good n) (stateSum n) (stateSum n) (stateExt n) (stateExt n) f g h
+
+abbrev pub pair_space : (n : ℕ) → Space Pair (good n) (stateSum n)
+pair_space n =
+    let congr : (f g : Pair → ℕ) → ((x : Pair) → f x ≡ g x) → stateSum n f ≡ stateSum n g =
+          λ f g same. stateExt n f g (λ x hx. same x) in
+    record {
+        ext = stateExt n;
+        linear = (congr, stateAdd n, stateMul n);
+        commute = commute n (stateSum n) (stateAdd n) congr;
+    }
+
+-- Group the two row extensions at one site before exchanging rows and columns.
+abbrev sixteen : (Block → ℕ) → Block → ℕ
+sixteen f z = four (λ x. four (λ y. f (x, y)) z.1) z.0
+
+next_block : (n : ℕ) (f : Block → ℕ) → allBlocks (suc n) f ≡ allBlocks n (sixteen f)
+next_block n f =
+    stateExt n (four (λ x. stateSum (suc n) (λ y. f (x, y))))
+      (λ x. stateSum n (λ y. sixteen f (x, y)))
+      (λ x hx. four_total (stateSum n) (stateAdd n) (λ a b. four (λ y. f (a, y)) b) x)
+
+sixteen_transpose : (f : Block → ℕ) (z : Block)
+    → sixteen (λ x. f (transpose x)) z ≡ sixteen f (transpose z)
+sixteen_transpose f z = omega
+
+pub transpose_sum : (n : ℕ) (f : Block → ℕ)
+    → allBlocks n (λ x. f (transpose x)) ≡ allBlocks n f
+transpose_sum zero f = refl
+transpose_sum (suc n) f =
+    next_block n (λ x. f (transpose x))
+    ∙ allBlocks_ext n (sixteen (λ x. f (transpose x))) (λ x. sixteen f (transpose x))
+        (λ x hx. sixteen_transpose f x)
+    ∙ transpose_sum n (sixteen f)
+    ∙ sym (next_block n f)

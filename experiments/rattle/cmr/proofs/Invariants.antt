@@ -1,9 +1,9 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.cmr.crate.given use apply-given, scan-given, search-given, start-given
+from Rattle.cmr.crate.given use accept_move-given, apply-given, clear-given, grow-given, paint_masks-given, defects-given, metropolis-given, scan-given, search-given, start-given
 from Rattle.cmr.specs use
-    count, init, live, marked, moves, retains, run, scan as scan_prefix, seed_at, skip, updated,
+    accept_prefix, indexed, scanned, slot_mask, sound, tape_colour, count, defects as energy, sweep, init, live, marked, moves, retains, run, scan as scan_prefix, seed_at, skip, updated,
     valid
 from native.List use get_or, length
 from std.Bool use false, true
@@ -82,4 +82,64 @@ apply = record {
           → (get_or now.a.old j false ≡ get_or now.args.a.old j false)
             × (get_or now.b.old j false ≡ get_or now.args.b.old j false));
   loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub accept_move {𝓁} : accept_move-given {𝓁, _}
+accept_move = record {
+  loop-x = λ now. accept_prefix now.a now.left now.x-iterator
+      ≡ accept_prefix now.a (now.args.v - now.args.u) now.draws.now;
+}
+
+abbrev pub metropolis {𝓁} : metropolis-given {𝓁, _}
+metropolis = record {
+  loop-i = λ now.
+    (now.i ≤ now.n)
+    × (now.s.new ≡ now.args.s.new)
+    × (now.s.old ≡ sweep now.args.s.old now.bonds.now now.tape.now now.w now.n now.m now.i);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub defects {𝓁} : defects-given {𝓁, _}
+defects = record {
+  loop-i = λ now.
+    (now.i ≤ now.n)
+    × (now.cost ≤ 2 * now.i)
+    × (now.cost ≡ energy now.s.now now.bonds.now now.w now.n now.i);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub clear {𝓁} : clear-given {𝓁, _}
+clear = record {
+  loop-i = λ now.
+      (now.i ≤ length now.m.old)
+      × (now.m.new ≡ now.args.m.new)
+      × ((j : ℕ) → j < now.i → get_or now.m.old j 0 ≡ 0);
+  loop-i-measure = λ now. length now.m - now.i;
+}
+
+abbrev pub grow {𝓁} : grow-given {𝓁, _}
+grow = record {
+  loop-c = λ now.
+      (now.c ≤ 4 * now.t)
+      × (now.t ≤ now.n)
+      × (0 < now.t)
+      × (now.m.new ≡ now.args.m.new)
+      × (now.q.new ≡ now.args.q.new)
+      × marked now.m.old now.seed
+      × indexed now.m.old now.q.old now.n now.t
+      × sound now.a.now now.w now.n now.seed now.m.old
+      × scanned now.a.now now.w now.n now.m.old now.q.old now.c;
+  loop-c-measure = λ now. 4 * now.n - now.c;
+}
+
+abbrev pub paint_masks {𝓁} : paint_masks-given {𝓁, _}
+paint_masks = record {
+  loop-z = λ now.
+      let c = tape_colour now.a.now now.b.now now.bonds.now now.tape.now now.w now.n now.pb now.pr in
+      (now.z ≤ 2 * now.n)
+      × (now.ba.new ≡ now.args.ba.new)
+      × (now.ga.new ≡ now.args.ga.new)
+      × slot_mask false now.ba.old c now.z
+      × slot_mask true now.ga.old c now.z;
+  loop-z-measure = λ now. 2 * now.n - now.z;
 }

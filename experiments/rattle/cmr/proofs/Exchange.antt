@@ -1,0 +1,112 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Probability.Metropolis use exchange_balance, gibbs, rotate, site_balance, wins
+from Probability.Uniform use power
+from Rattle.cmr.specs use Edges, level, mass, sat, status, weight
+from RattleIntegers.Integer use ℤ
+from native.Bool use ltb
+from native.List use get_or, length, lengths
+from native.Nat use mul-add, mul-suc, mul-zero, mul_assoc, mul_comm
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌≡◌, ◌∙◌
+
+-- Every physical edge appears once. Only the sign matters. A zero coupling,
+-- if supplied, contributes a constant factor m, as in the CMR level rule.
+abbrev pub good_edge : List Bool → (ℕ × ℕ × ℤ × ℕ) → Bool
+good_edge x e = sat (get_or x e.0 false) (get_or x e.1 false) e.2
+
+abbrev pub unsat : List Bool → Edges → ℕ
+unsat x [] = 0
+unsat x (e ∷ es) = cond (good_edge x e) (unsat x es) (suc (unsat x es))
+
+pub unsat_bound : (x : List Bool) (es : Edges) → unsat x es ≤ length es
+unsat_bound x [] = omega
+unsat_bound x (e ∷ es) = grind (lengths, unsat_bound x es)
+
+extend : (m d n u : ℕ) (ok : Bool) → u ≤ n
+    → gibbs m d (suc n) (cond ok u (suc u)) ≡ gibbs m d n u * cond ok d m
+extend m d n u true h =
+    let e : suc n - u ≡ suc (n - u) = omega in rw (e, mul_assoc (power m u)) refl
+extend m d n u false h =
+    let e : suc n - suc u ≡ n - u = omega in rw (e, rotate (power m u) m) refl
+
+abbrev pub graph_mass : List Bool → Edges → ℕ → ℕ → ℕ
+graph_mass x es m d = gibbs m d (length es) (unsat x es)
+
+pub graph_step : (x : List Bool) (es : Edges) (e : ℕ × ℕ × ℤ × ℕ) (m d : ℕ)
+    → graph_mass x (e ∷ es) m d ≡ graph_mass x es m d * cond (good_edge x e) d m
+graph_step x es e m d =
+    let len : length (e ∷ es) ≡ suc (length es) = grind lengths in
+    rw len (extend m d (length es) (unsat x es) (good_edge x e) (unsat_bound x es))
+
+pub graph_site_balance : (x y : List Bool) (es : Edges) (m d s : ℕ) → m ≤ d
+    → s * graph_mass x es m d * wins m d (length es) (unsat y es - unsat x es)
+      ≡ s * graph_mass y es m d * wins m d (length es) (unsat x es - unsat y es)
+graph_site_balance x y es m d s h =
+    site_balance m d (length es) (unsat x es) (unsat y es) s h (unsat_bound x es) (unsat_bound y es)
+
+pub graph_exchange_balance : (x y : List Bool) (es : Edges) (a b d s : ℕ) → a ≤ b
+    → s * (graph_mass x es a d * graph_mass y es b d) * wins a b (length es) (unsat y es - unsat x es)
+      ≡ s * (graph_mass y es a d * graph_mass x es b d) * wins a b (length es) (unsat x es - unsat y es)
+graph_exchange_balance x y es a b d s h =
+    exchange_balance a b d (length es) (unsat x es) (unsat y es) s h
+      (unsat_bound x es) (unsat_bound y es)
+
+-- CMR uses one factor per physical edge for the two replicas together.
+-- Multiplying by d per edge gives exactly the two single-replica factors.
+join_edge : (x y : List Bool) (e : ℕ × ℕ × ℤ × ℕ) (m d p r : ℕ)
+    → d - r ≡ m → d * (d - p) ≡ m * m
+    → mass d p r (status x y e) * d ≡ cond (good_edge x e) d m * cond (good_edge y e) d m
+unfolding level
+join_edge x y e m d p r red blue = grind_qf (mul_comm m d, mul_comm (d - p) d)
+
+exchange_factors : (a b c d : ℕ) → a * b * (c * d) ≡ a * c * (b * d)
+exchange_factors a b c d = rw (mul_assoc, ← mul_assoc b, mul_comm b c, mul_assoc c, ← mul_assoc a) refl
+
+pub joint_weight : (x y : List Bool) (es : Edges) (m d p r : ℕ)
+    → d - r ≡ m → d * (d - p) ≡ m * m
+    → weight x y d p r es * power d (length es) ≡ graph_mass x es m d * graph_mass y es m d
+joint_weight x y [] m d p r red blue = refl
+joint_weight x y (e ∷ es) m d p r red blue =
+    let len : length (e ∷ es) ≡ suc (length es) = grind lengths in
+    rw (len, exchange_factors, joint_weight x y es m d p r red blue,
+        join_edge x y e m d p r red blue, exchange_factors, graph_step x es e m d,
+        graph_step y es e m d) refl
+
+-- Choose the single-replica denominator q so CMR's two-replica
+-- denominator is q². For q = 2^31 all three cutoffs fit in u64.
+mul_order : (z m q : ℕ) → m ≤ q → z * m ≤ z * q
+mul_order z m q h =
+    let fill : q ≡ m + (q - m) = omega in
+    let e = ap (λ t. z * t) fill ∙ mul-add z m (q - m) in omega
+
+pub pair_complements : (m q : ℕ) → m ≤ q
+    → (q * q - (q * q - m * m) ≡ m * m) × (q * q - (q * q - m * q) ≡ m * q)
+pair_complements m q h =
+    let red : m * q ≤ q * q = rw (mul_comm m q) (mul_order q m q h) in
+    let blue = mul_order m m q h in (omega, omega)
+
+pub pair_cutoffs : (m q : ℕ) → m ≤ q
+    → let d = q * q in
+      let p = d - m * m in
+      let r = d - m * q in
+      (p ≤ d) × (r ≤ d) × ((d - r) * (d - r) ≡ d * (d - p))
+pair_cutoffs m q h =
+    let ends = pair_complements m q h in
+    (omega, omega, rw (ends.0, ends.1, exchange_factors m q m q, mul_comm (m * m)) refl)
+
+pair_edge : (x y : List Bool) (e : ℕ × ℕ × ℤ × ℕ) (m q : ℕ) → m ≤ q
+    → mass (q * q) (q * q - m * m) (q * q - m * q) (status x y e)
+      ≡ cond (good_edge x e) q m * cond (good_edge y e) q m
+unfolding level
+pair_edge x y e m q h =
+    let ends = pair_complements m q h in grind_qf (ends.0, ends.1, mul_comm m q)
+
+pub pair_weight : (x y : List Bool) (es : Edges) (m q : ℕ) → m ≤ q
+    → weight x y (q * q) (q * q - m * m) (q * q - m * q) es
+      ≡ graph_mass x es m q * graph_mass y es m q
+pair_weight x y [] m q h = refl
+pair_weight x y (e ∷ es) m q h =
+    rw (pair_weight x y es m q h, pair_edge x y e m q h, exchange_factors,
+        graph_step x es e m q, graph_step y es e m q) refl

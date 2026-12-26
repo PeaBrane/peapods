@@ -1,0 +1,104 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.cmr.crate.proofs.Colour use Pair, good, stateExt, stateMul, stateSum
+from Probability.Markov use Step, carry, evolve, stable, volume
+from Rattle.cmr.crate.proofs.Exchange use graph_mass
+from Rattle.cmr.specs use Edges
+from native.Nat use mul_assoc, mul_comm
+from std.List use List
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Two replicas at each of two neighbouring temperatures. Rows are
+-- temperature pairs during sweeps, columns are replica pairs during swaps.
+abbrev pub Block : Type 0
+Block = Pair × Pair
+
+abbrev pub valid : ℕ → Block → Type 0
+valid n x = good n x.0 × good n x.1
+
+abbrev pub transpose : Block → Block
+transpose x = ((x.0.0, x.1.0), (x.0.1, x.1.1))
+
+pub valid_transpose : (n : ℕ) (x : Block) → valid n x → valid n (transpose x)
+valid_transpose n x h = ((h.0.0, h.1.0), (h.0.1, h.1.1))
+
+abbrev pub mass : Edges → ℕ → ℕ → ℕ → Pair → ℕ
+mass es q a b x = graph_mass x.0 es a q * graph_mass x.1 es b q
+
+abbrev pub product : (Pair → ℕ) → (Pair → ℕ) → Block → ℕ
+product f g x = f x.0 * g x.1
+
+abbrev pub gibbs : Edges → ℕ → ℕ → ℕ → Block → ℕ
+gibbs es q a b = product (mass es q a a) (mass es q b b)
+
+abbrev pub Schedule : Type 0
+Schedule = List (Step Pair)
+
+-- Push a joint mass, even a correlated one. The second sum is over the
+-- untouched pair of slots, not an assumption of independent output states.
+abbrev pub both : ℕ → Schedule → Schedule → (Block → ℕ) → Block → ℕ
+both n l r f z =
+    evolve (stateSum n) r
+      (λ y. evolve (stateSum n) l (λ x. f (x, y)) z.0) z.1
+
+abbrev pub run : ℕ → Schedule → Schedule → Schedule → (Block → ℕ) → Block → ℕ
+run n cold hot pt f y =
+    both n pt pt (λ z. both n cold hot f (transpose z)) (transpose y)
+
+abbrev pub size : Schedule → Schedule → Schedule → ℕ
+size cold hot pt = (volume cold * volume hot) * (volume pt * volume pt)
+
+pub shuffle : (a b c d : ℕ) → a * b * (c * d) ≡ a * c * (b * d)
+shuffle a b c d = rw (mul_assoc, ← mul_assoc b, mul_comm b c, mul_assoc c, ← mul_assoc a) refl
+
+pub regroup : (es : Edges) (q a b : ℕ) (x : Block)
+    → gibbs es q a b x ≡ product (mass es q a b) (mass es q a b) (transpose x)
+regroup es q a b x = shuffle _ _ _ _
+
+pub paired : (n : ℕ) (f g : Pair → ℕ) (l r : Schedule) (c : ℕ) (init : Block → ℕ)
+    → stable (good n) (stateSum n) f l → stable (good n) (stateSum n) g r
+    → ((x : Block) → valid n x → init x ≡ c * product f g x)
+    → (z : Block) → valid n z
+    → both n l r init z ≡ c * (volume l * volume r) * product f g z
+paired n f g l r c init left right start z hz =
+    let first : (y : Pair) → good n y →
+          evolve (stateSum n) l (λ x. init (x, y)) z.0 ≡ c * volume l * f z.0 * g y =
+          λ y hy.
+            carry (good n) (stateSum n) f l (c * g y) (λ x. init (x, y))
+              (stateExt n) (stateMul n) left
+              (λ x hx. start (x, y) (hx, hy) ∙ (rw (mul_assoc, mul_comm (g y)) refl)) z.0 hz.0
+            ∙ (rw (mul_assoc (c * g y), shuffle c (g y), mul_comm (g y), ← mul_assoc (c * volume l)) refl)
+    in carry (good n) (stateSum n) g r (c * volume l * f z.0)
+         (λ y. evolve (stateSum n) l (λ x. init (x, y)) z.0)
+         (stateExt n) (stateMul n) right first z.1 hz.1
+       ∙ (rw (mul_assoc (c * volume l), mul_comm (f z.0) (volume r),
+            ← mul_assoc (c * volume l), mul_assoc (c * volume l * volume r), mul_assoc c) refl)
+
+pub scaled : (es : Edges) (n q a b : ℕ) (cold hot pt : Schedule)
+    (d : ℕ) (f : Block → ℕ)
+    → stable (good n) (stateSum n) (mass es q a a) cold
+    → stable (good n) (stateSum n) (mass es q b b) hot
+    → stable (good n) (stateSum n) (mass es q a b) pt
+    → ((x : Block) → valid n x → f x ≡ d * gibbs es q a b x)
+    → (y : Block) → valid n y
+    → run n cold hot pt f y ≡ d * size cold hot pt * gibbs es q a b y
+scaled es n q a b cold hot pt d f hc hh hp start y hy =
+    let m = mass es q a b in
+    let c = d * (volume cold * volume hot) in
+    let after : (x : Block) → valid n x → both n cold hot f (transpose x) ≡ c * product m m x =
+          λ x hx.
+            paired n (mass es q a a) (mass es q b b) cold hot d f hc hh start
+              (transpose x) (valid_transpose n x hx)
+            ∙ ap (λ v. c * v) (regroup es q a b (transpose x))
+    in paired n m m pt pt c (λ x. both n cold hot f (transpose x)) hp hp after
+         (transpose y) (valid_transpose n y hy)
+       ∙ ap (λ v. v * product m m (transpose y)) (mul_assoc d _ _)
+       ∙ ap (λ v. d * size cold hot pt * v) (sym (regroup es q a b y))
+
+pub joint_cycle : (es : Edges) (n q a b : ℕ) (cold hot pt : Schedule)
+    → stable (good n) (stateSum n) (mass es q a a) cold
+    → stable (good n) (stateSum n) (mass es q b b) hot
+    → stable (good n) (stateSum n) (mass es q a b) pt
+    → (y : Block) → valid n y
+    → run n cold hot pt (gibbs es q a b) y ≡ size cold hot pt * gibbs es q a b y
+joint_cycle es n q a b cold hot pt hc hh hp y hy =
+    scaled es n q a b cold hot pt 1 (gibbs es q a b) hc hh hp (λ x hx. omega) y hy ∙ (omega)

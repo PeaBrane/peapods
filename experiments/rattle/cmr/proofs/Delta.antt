@@ -1,0 +1,154 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.cmr.crate.proofs.Exchange use good_edge, unsat
+from Rattle.cmr.specs use Edges, defect, defects, dest, lattice_edges, local_cost, sat, slot, tip, toggle
+from RattleIntegers.Integer use pos, ℤ
+from native.Bool use eqb, ltb
+from native.List use get_or, get_or-set-ne, get_or-set_same, length, length-set, set
+from native.Nat use add-mod_right, mod-add-mod, mod-eq_of_lt, mod-le, mod-lt
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌↔◌, ◌≢◌
+from std.Path use ap, refl, sym, ◌≡◌, ◌∙◌
+
+abbrev pub flip : List Bool → ℕ → List Bool
+flip s i = set s i (not (get_or s i false))
+
+pub flip_length : (s : List Bool) (i : ℕ) → length (flip s i) ≡ length s
+flip_length s i = length-set s i (not (get_or s i false))
+
+pub flip_twice : (s : List Bool) (i : ℕ) → flip (flip s i) i ≡ s
+flip_twice [] i = refl
+flip_twice (false ∷ s) zero = refl
+flip_twice (true ∷ s) zero = refl
+flip_twice (x ∷ s) (suc i) = ap (λ xs. x ∷ xs) (flip_twice s i)
+
+unit_bound : (b : Bool) → cond b 0 1 ≤ 1
+unit_bound b = grind
+
+defect_bound : (s : List Bool) (bonds : List ℤ) (w n i d : ℕ) (b : Bool)
+    → defect s bonds w n i d b ≤ 1
+defect_bound s bonds w n i d b =
+    unit_bound (sat (toggle (get_or s i false) b) (get_or s (dest w n i d) false)
+      (get_or bonds (slot w n i d) (pos 0)))
+
+pub cost_bound : (s : List Bool) (bonds : List ℤ) (w n i : ℕ) (b : Bool)
+    → local_cost s bonds w n i b ≤ 4
+cost_bound s bonds w n i b =
+    omega (defect_bound s bonds w n i 0 b, defect_bound s bonds w n i 1 b,
+           defect_bound s bonds w n i 2 b, defect_bound s bonds w n i 3 b)
+
+-- Peapods accumulates two forward defects per site. The edge list
+-- stores those slots in reverse order, with a colour irrelevant to unsat.
+cons_count : (s : List Bool) (e : ℕ × ℕ × ℤ × ℕ) (es : Edges)
+    → unsat s (e ∷ es) ≡ unsat s es + cond (good_edge s e) 0 1
+cons_count s e es = grind
+
+pub prefix_unsat : (s : List Bool) (bonds : List ℤ) (w n : ℕ) (c : ℕ → ℕ) (k : ℕ)
+    → defects s bonds w n k ≡ unsat s (lattice_edges bonds w n c (2 * k))
+prefix_unsat s bonds w n c zero = refl
+prefix_unsat s bonds w n c (suc k) =
+    let next : 2 * suc k ≡ suc (suc (2 * k)) = omega in
+    let ih = prefix_unsat s bonds w n c k in
+    rw (next, cons_count, cons_count, ← ih) grind_qf
+
+pub defects_unsat : (s : List Bool) (bonds : List ℤ) (w n : ℕ)
+    → defects s bonds w n n ≡ unsat s (lattice_edges bonds w n (λ z. 0) (2 * n))
+defects_unsat s bonds w n = prefix_unsat s bonds w n (λ z. 0) n
+
+-- Inverse neighbours, following the signed argument in sweep/proofs/Lib.antt.
+wrap : (k w : ℕ) → 3 ≤ w → (k + 1) % w ≡ cond (eqb (k % w + 1) w) 0 (k % w + 1)
+wrap k w big =
+    let bound = mod-lt k {m = w} omega in
+    rw (← mod-add-mod k w 1) (grind (mod-eq_of_lt, add-mod_right))
+
+left_inv : (i w n k : ℕ) → 3 ≤ w → (dest w n k 2 ≡ i) ↔ (k ≡ dest w n i 3)
+left_inv i w n k big =
+    let step = wrap k w big in let plus = add-mod_right i w in
+    let ib = mod-le i w in let kb = mod-le k w in let bd = mod-lt k {m = w} omega in grind
+
+up_inv : (i w n k : ℕ) → 3 ≤ w → 3 * w ≤ n → i < n → k < n
+    → (dest w n k 0 ≡ i) ↔ (k ≡ dest w n i 1)
+up_inv i w n k big rows here there = grind
+
+left_bound : (i w n : ℕ) → 3 ≤ w → n % w ≡ 0 → i < n → dest w n i 3 < n
+left_bound i w n big aligned here =
+    let split = mod-add-mod i w (n - i) in
+    let shorter : n - i < w → (n - i) % w ≡ n - i = λ h. mod-eq_of_lt h in grind
+
+-- A single axis has exactly two affected forward slots, at i and its
+-- predecessor p. Keep both unsigned costs to avoid truncated subtraction.
+bad : Bool → Bool → ℤ → ℕ
+bad x y j = cond (sat x y j) 0 1
+
+symmetry : (x y : Bool) (j : ℤ) → bad x y j ≡ bad y x j
+unfolding bad
+symmetry x y j = grind
+
+abbrev edge : List Bool → (ℕ → ℤ) → (ℕ → ℕ) → ℕ → ℕ
+edge s j f k = bad (get_or s k false) (get_or s (f k) false) (j k)
+
+abbrev axis : List Bool → (ℕ → ℤ) → (ℕ → ℕ) → ℕ → ℕ
+axis s j f zero = 0
+axis s j f (suc k) = axis s j f k + edge s j f k
+
+abbrev pair_cost : List Bool → (ℕ → ℤ) → (ℕ → ℕ) → ℕ → ℕ → Bool → Bool → Bool → ℕ
+pair_cost s j f i p b out back =
+    let x = toggle (get_or s i false) b in
+    cond out (bad x (get_or s (f i) false) (j i)) 0
+      + cond back (bad x (get_or s p false) (j p)) 0
+
+edge_change : (s : List Bool) (j : ℕ → ℤ) (f : ℕ → ℕ) (i p k : ℕ)
+    → i < length s → i ≢ p → ((f k ≡ i) ↔ (k ≡ p))
+    → edge (flip s i) j f k + pair_cost s j f i p false (eqb k i) (eqb k p)
+      ≡ edge s j f k + pair_cost s j f i p true (eqb k i) (eqb k p)
+edge_change s j f i p k ok diff inv = grind (get_or-set_same, get_or-set-ne, symmetry)
+
+tick : (i n v : ℕ) → cond (ltb i n) v 0 + cond (eqb n i) v 0 ≡ cond (ltb i (suc n)) v 0
+tick i n v = grind
+
+pair_next : (s : List Bool) (j : ℕ → ℤ) (f : ℕ → ℕ) (i p n : ℕ) (b : Bool)
+    → pair_cost s j f i p b (ltb i (suc n)) (ltb p (suc n))
+      ≡ pair_cost s j f i p b (ltb i n) (ltb p n) + pair_cost s j f i p b (eqb n i) (eqb n p)
+pair_next s j f i p n b = rw (← tick i n, ← tick p n) omega
+
+axis_change : (s : List Bool) (j : ℕ → ℤ) (f : ℕ → ℕ) (i p n : ℕ)
+    → i < length s → i ≢ p → ((k : ℕ) → k < n → (f k ≡ i) ↔ (k ≡ p))
+    → axis (flip s i) j f n + pair_cost s j f i p false (ltb i n) (ltb p n)
+      ≡ axis s j f n + pair_cost s j f i p true (ltb i n) (ltb p n)
+axis_change s j f i p zero ok diff inv = grind
+axis_change s j f i p (suc n) ok diff inv =
+    let ih = axis_change s j f i p n ok diff λ k hk. inv k omega in
+    let last = edge_change s j f i p n ok diff (inv n omega) in
+    omega (pair_next s j f i p n true, pair_next s j f i p n false)
+
+axis_total : (s : List Bool) (j : ℕ → ℤ) (f : ℕ → ℕ) (i p n : ℕ)
+    → i < length s → i < n → p < n → i ≢ p → ((k : ℕ) → k < n → (f k ≡ i) ↔ (k ≡ p))
+    → axis (flip s i) j f n + pair_cost s j f i p false true true
+      ≡ axis s j f n + pair_cost s j f i p true true true
+axis_total s j f i p n ok here there diff inv =
+    let hi : ltb i n ≡ true = grind in let hp : ltb p n ≡ true = grind in
+    rw (hi, hp) at (axis_change s j f i p n ok diff inv)
+
+abbrev coupling : List ℤ → ℕ → ℕ → ℕ → ℕ → ℤ
+coupling bonds w n d k = get_or bonds (slot w n k d) (pos 0)
+
+split_axes : (s : List Bool) (bonds : List ℤ) (w n k : ℕ)
+    → defects s bonds w n k
+      ≡ axis s (coupling bonds w n 0) (λ t. dest w n t 0) k
+        + axis s (coupling bonds w n 2) (λ t. dest w n t 2) k
+unfolding bad
+split_axes s bonds w n zero = refl
+split_axes s bonds w n (suc k) = omega (split_axes s bonds w n k)
+
+pub local_change : (s : List Bool) (bonds : List ℤ) (w n i : ℕ)
+    → 3 ≤ w → 3 * w ≤ n → n % w ≡ 0 → length s ≡ n → i < n
+    → unsat (flip s i) (lattice_edges bonds w n (λ z. 0) (2 * n)) + local_cost s bonds w n i false
+      ≡ unsat s (lattice_edges bonds w n (λ z. 0) (2 * n)) + local_cost s bonds w n i true
+unfolding bad
+local_change s bonds w n i big rows aligned size here =
+    let vertical = axis_total s (coupling bonds w n 0) (λ t. dest w n t 0) i (dest w n i 1) n
+          omega here grind grind λ k hk. up_inv i w n k big rows here hk in
+    let horizontal = axis_total s (coupling bonds w n 2) (λ t. dest w n t 2) i (dest w n i 3) n
+          omega here (left_bound i w n big aligned here) grind λ k hk. left_inv i w n k big in
+    rw (← defects_unsat (flip s i) bonds w n, ← defects_unsat s bonds w n,
+        split_axes, split_axes) omega

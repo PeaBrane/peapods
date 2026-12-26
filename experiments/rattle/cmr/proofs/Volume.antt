@@ -1,0 +1,62 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌
+from Rattle.cmr.crate.proofs.Colour use volume as colours
+from Probability.Markov use volume
+from Probability.Uniform use power, tape_constant, tapes
+from Rattle.cmr.crate.proofs.Ensemble use Schedule, size
+from Rattle.cmr.crate.proofs.Execution use cluster_tapes, prepend, site_tapes, swap_tapes, sweep_pair
+from Probability.Finite use Total, independent, product_total
+from Rattle.cmr.crate.proofs.Kernels use Q, count_edges, edges
+from Rattle.cmr.crate.proofs.Matrix use matrix, matrix_constant
+from Rattle.cmr.crate.proofs.Operational use inputs, row_inputs
+from Rattle.cmr.specs use Edges
+from RattleIntegers.Integer use ℤ
+from native.List use length, lengths
+from native.Nat use mul_assoc
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+-- Match the independent raw arrays with the denominators of the counted
+-- kernels. In particular the sweep has n arrays of four words, not 2n.
+prefix_volume : (j : List ℤ) (w n m : ℕ) (b : Bool) (i : ℕ) (ts : Schedule)
+    → volume (prepend j w n m b i ts) ≡ power (power Q 4) i * volume ts
+prefix_volume j w n m b zero ts = omega
+prefix_volume j w n m b (suc i) ts =
+    prefix_volume j w n m b i (site_tapes j w n m b i ∷ ts)
+    ∙ sym (mul_assoc (power (power Q 4) i) (power Q 4) (volume ts))
+
+colour_volume : (es : Edges) (d : ℕ) → colours es d ≡ power d (length es)
+colour_volume [] d = grind lengths
+colour_volume (e ∷ es) d = grind (lengths, colour_volume es d)
+
+row_total : (j : List ℤ) (w n s k m : ℕ)
+    → Total (row_inputs n) (volume (sweep_pair j w n s k m))
+row_total j w n s k m =
+    let r = power (power Q 4) n in
+    let e = power (Q * Q) (2 * n) in
+    let ts = [ cluster_tapes j w n s k m ] in
+    let he : volume ts ≡ e = rw (colour_volume (edges j w n), count_edges j w n) omega in
+    let hp : volume (sweep_pair j w n s k m) ≡ r * (r * e) =
+          prefix_volume j w n m false n (prepend j w n m true n ts)
+          ∙ ap (λ v. r * v) (prefix_volume j w n m true n ts ∙ ap (λ v. r * v) he) in
+    let t = tapes (Q * Q) (2 * n) in
+    let mt = product_total (matrix n) t r e (matrix_constant n) (tape_constant (Q * Q) (2 * n)) in
+    λ c. product_total (matrix n) (independent (matrix n) t) r (r * e) (matrix_constant n) mt c
+         ∙ ap (λ v. c * v) (sym hp)
+
+abbrev pub block_size : List ℤ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+block_size j w n s k a b =
+    size (sweep_pair j w n s k a) (sweep_pair j w n s k b) [ swap_tapes j w n a b ]
+
+pub input_total : (j : List ℤ) (w n s k a b : ℕ)
+    → Total (inputs n b) (block_size j w n s k a b)
+input_total j w n s k a b =
+    let l = volume (sweep_pair j w n s k a) in
+    let r = volume (sweep_pair j w n s k b) in
+    let v = volume [ swap_tapes j w n a b ] in
+    let row = row_inputs n in
+    let col = tapes b (2 * n) in
+    let count : Total col v = λ c. tape_constant b (2 * n) c ∙ (omega) in
+    product_total (independent row row) (independent col col) (l * r) (v * v)
+      (product_total row row l r (row_total j w n s k a) (row_total j w n s k b))
+      (product_total col col v v count count)

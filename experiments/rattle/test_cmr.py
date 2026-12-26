@@ -1,4 +1,4 @@
-"""Replay the Rattle move against Peapods' lazy CMR and Ising FK searches."""
+"""Check lazy CMR replay and the exact-tape equilibrium cycle."""
 
 import json
 import subprocess
@@ -88,6 +88,14 @@ class CmrTests(unittest.TestCase):
         rt = rust_body((HERE / "cmr/src/main.rt").read_text()).split("fn main(")[0]
         body = rt.replace(section(rt, "fn draw(", "fn satisfied("), "")
         self.run_rust(body + "\n" + (HERE / "cmr/tests/matrix.rs").read_text())
+
+    def test_equilibrium_cycle(self):
+        rt = rust_body((HERE / "cmr/src/main.rt").read_text()).split("fn main(")[0]
+        self.run_rust(rt + "\n" + (HERE / "cmr/tests/cycle.rs").read_text())
+
+    def test_overlapping_blocks(self):
+        rt = rust_body((HERE / "cmr/src/main.rt").read_text()).split("fn main(")[0]
+        self.run_rust(rt + "\n" + (HERE / "cmr/tests/ladder.rs").read_text())
 
     def run_rust(self, source):
         with tempfile.TemporaryDirectory() as tmp:

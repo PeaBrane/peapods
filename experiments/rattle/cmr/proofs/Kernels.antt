@@ -1,0 +1,108 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.cmr.crate.proofs.Colour use
+    Fixed, Pair, bounded, components, eager, good, indicator, indicatorCases, indicatorSum, kernel,
+    row, stateAdd, stateExt, stateMul, stateSum, volume as colourVolume
+from Probability.Markov use
+    Balanced, Stationary, Step, reversible, stable
+from Rattle.cmr.crate.proofs.Delta use cost_bound, flip, flip_length, flip_twice, local_change
+from Rattle.cmr.crate.proofs.Ensemble use mass
+from Probability.Metropolis use Measure, bounded_site_balanced, step, swap_balanced
+from Rattle.cmr.crate.proofs.Exchange use graph_mass, pair_cutoffs, pair_weight, unsat, unsat_bound
+from Rattle.cmr.crate.proofs.Geometry use endpoints
+from Rattle.cmr.specs use Edges, blue_cut, lattice_edges, red_cut
+from RattleIntegers.Integer use ℤ
+from native.List use length, lengths
+from native.Nat use mul_comm
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌∙◌, ◌≡◌
+
+abbrev pub Board : ℕ → ℕ → Type 0
+Board w n = (3 ≤ w) × (3 * w ≤ n) × (n % w ≡ 0)
+
+abbrev pub edges : List ℤ → ℕ → ℕ → Edges
+edges j w n = lattice_edges j w n (λ z. 0) (2 * n)
+
+pub count_edges : (j : List ℤ) (w n m : ℕ) → length (lattice_edges j w n (λ z. 0) m) ≡ m
+count_edges j w n zero = refl
+count_edges j w n (suc m) = grind (lengths, count_edges j w n m)
+
+pub ends : (j : List ℤ) (w n : ℕ) (c : ℕ → ℕ) (m : ℕ)
+    → Board w n → m ≤ 2 * n → bounded n (lattice_edges j w n c m)
+ends j w n c zero board h = refl
+ends j w n c (suc m) board h =
+    (omega, (endpoints w n m board.0 omega board.2 omega).0, ends j w n c m board omega)
+
+pub measure : (n : ℕ) → Measure (good n) (stateSum n) (indicator n)
+measure n = (stateAdd n, stateMul n, indicatorSum n, indicatorCases n)
+
+abbrev pub Q : ℕ
+Q = 2147483648
+
+abbrev pub cluster : Edges → ℕ → ℕ → ℕ → ℕ → Step Pair
+cluster es n seed k m =
+    (colourVolume es (Q * Q),
+      λ x y. kernel x y es n k (Q * Q) (blue_cut m) (red_cut m) (components n seed))
+
+pub cluster_balanced : Fixed → (es : Edges) (n seed k m : ℕ)
+    → seed < n → bounded n es → m ≤ Q
+    → Balanced (good n) (stateSum n) (mass es Q m m) (cluster es n seed k m)
+cluster_balanced fixed es n seed k m root bound hm =
+    let cuts = pair_cutoffs m Q hm in
+    (λ x hx. row x es n k (Q * Q) (blue_cut m) (red_cut m) (components n seed) cuts.0 cuts.1,
+     λ x y hx hy.
+       rw (← pair_weight x.0 x.1 es m Q hm, ← pair_weight y.0 y.1 es m Q hm)
+         (eager fixed x y es n seed k (Q * Q) (blue_cut m) (red_cut m)
+           root bound cuts.0 cuts.1 cuts.2))
+
+abbrev pub swap : Pair → Pair
+swap x = (x.1, x.0)
+
+abbrev pub exchange : Edges → ℕ → ℕ → ℕ → Step Pair
+exchange es n a b = step (indicator n) swap (λ x. unsat x.0 es) a b (length es)
+
+pub exchange_balanced : (es : Edges) (n a b : ℕ) → a ≤ b
+    → Balanced (good n) (stateSum n) (mass es Q a b) (exchange es n a b)
+exchange_balanced es n a b h =
+    swap_balanced (good n) (stateSum n) (mass es Q a b) (indicator n) swap
+      (λ x. unsat x.0 es) (λ x. 1) a b Q (length es) h (measure n)
+      ((λ x hx. (hx.1, hx.0)), (λ x hx. refl)) (λ x hx. unsat_bound x.0 es)
+      (λ x hx. refl) (λ x hx. omega)
+
+-- A choice of replica remains fixed throughout a site sweep.
+abbrev pub select : Bool → Pair → List Bool
+select false x = x.0
+select true x = x.1
+
+abbrev pub change : Bool → ℕ → Pair → Pair
+change false i x = (flip x.0 i, x.1)
+change true i x = (x.0, flip x.1 i)
+
+abbrev pub site : Edges → ℕ → ℕ → Bool → ℕ → Step Pair
+site es n m second i =
+    step (indicator n) (change second i) (λ x. unsat (select second x) es) m Q 4
+
+pub four_bound : (s : List Bool) (j : List ℤ) (w n i : ℕ)
+    → Board w n → length s ≡ n → i < n
+    → unsat (flip s i) (edges j w n) - unsat s (edges j w n) ≤ 4
+four_bound s j w n i board hs hi =
+    omega (local_change s j w n i board.0 board.1 board.2 hs hi, cost_bound s j w n i true)
+
+pub site_balanced : (j : List ℤ) (w n m : ℕ) (second : Bool) (i : ℕ)
+    → Board w n → m ≤ Q → i < n
+    → let es = edges j w n in
+      Balanced (good n) (stateSum n) (mass es Q m m) (site es n m second i)
+site_balanced j w n m false i board h hi =
+    let es = edges j w n in
+    bounded_site_balanced (good n) (stateSum n) (mass es Q m m) (indicator n) (change false i)
+      (λ x. unsat x.0 es) (λ x. graph_mass x.1 es m Q) m Q (length es) 4 h (measure n)
+      ((λ x hx. (flip_length x.0 i ∙ hx.0, hx.1)), (λ x hx. rw (flip_twice x.0 i) refl))
+      (λ x hx. unsat_bound x.0 es) (λ x hx. refl) (λ x hx. mul_comm _ _)
+      (λ x hx. four_bound x.0 j w n i board hx.0 hi)
+site_balanced j w n m true i board h hi =
+    let es = edges j w n in
+    bounded_site_balanced (good n) (stateSum n) (mass es Q m m) (indicator n) (change true i)
+      (λ x. unsat x.1 es) (λ x. graph_mass x.0 es m Q) m Q (length es) 4 h (measure n)
+      ((λ x hx. (hx.0, flip_length x.1 i ∙ hx.1)), (λ x hx. rw (flip_twice x.1 i) refl))
+      (λ x hx. unsat_bound x.1 es) (λ x hx. refl) (λ x hx. refl)
+      (λ x hx. four_bound x.1 j w n i board hx.1 hi)

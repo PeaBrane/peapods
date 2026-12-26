@@ -1,0 +1,169 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.cmr.crate.proofs.Colour use
+    Fixed, Pair, components, good, hit, indicator, indicatorPoint, output, stateExt, stateMul,
+    stateSum, updatedEvent, volume as colourVolume
+from Probability.Markov use Balanced, Step, reversible, stable
+from Probability.Uniform use power, tapes
+from Rattle.cmr.crate.proofs.Delta use defects_unsat, flip, local_change
+from Rattle.cmr.crate.proofs.Ensemble use
+    Block, Schedule, gibbs, joint_cycle, mass, run, size, valid
+from Probability.Metropolis use step_count
+from Rattle.cmr.crate.proofs.Exchange use pair_cutoffs, unsat
+from Rattle.cmr.crate.proofs.Kernels use
+    Board, Q, change, cluster, cluster_balanced, count_edges, edges, ends, exchange,
+    exchange_balanced, select, site, site_balanced, swap
+from Rattle.cmr.crate.proofs.PaintTape use tapeKernel
+from Rattle.cmr.specs use
+    accept_prefix, blue_cut, exact, local_cost, red_cut, site_accept, swap_accept, tape_colour,
+    tape_edges, updated
+from RattleIntegers.Integer use ℤ
+from native.List use length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Transfer both row totals and weighted symmetry, restricting to actual
+-- configurations. A different denominator cannot pass this step.
+pub refine : (n : ℕ) (w : Pair → ℕ) (t u : Step Pair)
+    → Balanced (good n) (stateSum n) w t → u.0 ≡ t.0
+    → ((x y : Pair) → good n x → good n y → u.1 x y ≡ t.1 x y)
+    → Balanced (good n) (stateSum n) w u
+refine n w t u h count same =
+    ((λ x hx. stateExt n (u.1 x) (t.1 x) (λ y hy. same x y hx hy) ∙ h.0 x hx ∙ sym count),
+     (λ x y hx hy. rw (same x y hx hy, same y x hy hx) (h.1 x y hx hy)))
+
+abbrev pub site_move : List ℤ → ℕ → ℕ → ℕ → Bool → ℕ → Pair → List ℕ → Pair
+site_move j w n m b i x xs = cond (site_accept (select b x) j xs w n m i) (change b i x) x
+
+abbrev pub site_tapes : List ℤ → ℕ → ℕ → ℕ → Bool → ℕ → Step Pair
+site_tapes j w n m b i =
+    (power Q 4, λ x y. tapes Q 4 (λ xs. indicator n (site_move j w n m b i x xs) y))
+
+pub selected : (b : Bool) (i : ℕ) (x : Pair) (n : ℕ) → good n x
+    → (length (select b x) ≡ n)
+      × (select b (change b i x) ≡ flip (select b x) i)
+selected false i x n hx = (hx.0, refl)
+selected true i x n hx = (hx.1, refl)
+
+pub site_law : (j : List ℤ) (w n m : ℕ) (b : Bool) (i : ℕ)
+    → Board w n → m ≤ Q → i < n
+    → Balanced (good n) (stateSum n) (mass (edges j w n) Q m m) (site_tapes j w n m b i)
+site_law j w n m b i board hm hi =
+    let es = edges j w n in
+    refine n (mass es Q m m) (site es n m b i) (site_tapes j w n m b i)
+      (site_balanced j w n m b i board hm hi) refl λ x y hx hy.
+        let s = select b x in
+        let same = selected b i x n hx in
+        let diff : local_cost s j w n i true - local_cost s j w n i false
+                  ≡ unsat (select b (change b i x)) es - unsat s es =
+              rw same.1 (omega (local_change s j w n i board.0 board.1 board.2 same.0 hi)) in
+        ap (λ cost. tapes Q 4 (λ xs.
+              indicator n (cond (accept_prefix m cost xs) (change b i x) x) y)) diff
+        ∙ step_count (indicator n) (change b i) (λ z. unsat (select b z) es) m Q 4 x y
+
+abbrev pub assign : List ℤ → ℕ → ℕ → ℕ → Pair → List ℕ → Pair
+assign j w n a x xs = cond (swap_accept x.0 x.1 j xs w n a) (swap x) x
+
+abbrev pub swap_tapes : List ℤ → ℕ → ℕ → ℕ → ℕ → Step Pair
+swap_tapes j w n a b =
+    (power b (2 * n), λ x y. tapes b (2 * n) (λ xs. indicator n (assign j w n a x xs) y))
+
+pub swap_law : (j : List ℤ) (w n a b : ℕ) → a ≤ b
+    → Balanced (good n) (stateSum n) (mass (edges j w n) Q a b) (swap_tapes j w n a b)
+swap_law j w n a b ab =
+    let es = edges j w n in
+    let len = count_edges j w n (2 * n) in
+    refine n (mass es Q a b) (exchange es n a b) (swap_tapes j w n a b)
+      (exchange_balanced es n a b ab) (ap (power b) (sym len)) λ x y hx hy.
+        rw (defects_unsat x.0 j w n, defects_unsat x.1 j w n, len)
+          (step_count (indicator n) swap (λ z. unsat z.0 es) a b (2 * n) x y)
+
+abbrev pub outcome : List ℤ → ℕ → ℕ → ℕ → ℕ → ℕ → Pair → Pair → List ℕ → ℕ
+outcome j w n seed k m x y xs =
+    let cs = tape_edges x.0 x.1 j xs w n (blue_cut m) (red_cut m) (2 * n) in
+    cond (hit (output x (components n seed cs) k) y n) 1 0
+
+-- Independent of scratch arrays and discovery ranks. Any output satisfying
+-- tape_cmr's exactness and spin clauses is counted at precisely its destination.
+pub queue_outcome : (j : List ℤ) (w n seed k m : ℕ) (x z y : Pair) (xs u g : List ℕ)
+    → Board w n → seed < n → good n z → good n y
+    → let cs = tape_edges x.0 x.1 j xs w n (blue_cut m) (red_cut m) (2 * n) in
+      exact false n seed cs u → exact true n seed cs g → updated x.0 x.1 z.0 z.1 u g k n
+      → outcome j w n seed k m x y xs ≡ indicator n z y
+queue_outcome j w n seed k m x z y xs u g board root hz hy blue grey spins =
+    let c = tape_colour x.0 x.1 j xs w n (blue_cut m) (red_cut m) in
+    updatedEvent x z y _ n seed k u g root (ends j w n c (2 * n) board omega) blue grey spins
+    ∙ sym (indicatorPoint n z y hz hy)
+
+abbrev pub cluster_tapes : List ℤ → ℕ → ℕ → ℕ → ℕ → ℕ → Step Pair
+cluster_tapes j w n seed k m =
+    (colourVolume (edges j w n) (Q * Q),
+     λ x y. tapes (Q * Q) (2 * n) (outcome j w n seed k m x y))
+
+pub cluster_law : Fixed → (j : List ℤ) (w n seed k m : ℕ) → Board w n → seed < n → m ≤ Q
+    → Balanced (good n) (stateSum n) (mass (edges j w n) Q m m) (cluster_tapes j w n seed k m)
+cluster_law fixed j w n seed k m board root h =
+    let es = edges j w n in
+    let cuts = pair_cutoffs m Q h in
+    refine n (mass es Q m m) (cluster es n seed k m) (cluster_tapes j w n seed k m)
+      (cluster_balanced fixed es n seed k m root (ends j w n (λ z. 0) (2 * n) board omega) h)
+      refl (λ x y hx hy. tapeKernel x y j w n k (Q * Q) (blue_cut m) (red_cut m)
+                          (2 * n) (components n seed) cuts.0 cuts.1)
+
+-- Build both the counting schedule and the deterministic interpreter by
+-- folding over the same sites, with the next site before the continuation.
+abbrev pub sites : {A : Type 0} → (ℕ → A → A) → ℕ → A → A
+sites add zero rest = rest
+sites add (suc i) rest = sites add i (add i rest)
+
+abbrev pub prepend : List ℤ → ℕ → ℕ → ℕ → Bool → ℕ → Schedule → Schedule
+prepend j w n m b = sites (λ i rest. site_tapes j w n m b i ∷ rest)
+
+abbrev pub sweep_pair : List ℤ → ℕ → ℕ → ℕ → ℕ → ℕ → Schedule
+sweep_pair j w n seed k m =
+    prepend j w n m false n (prepend j w n m true n [ cluster_tapes j w n seed k m ])
+
+pub sweep_stable : (j : List ℤ) (w n m : ℕ) (b : Bool) (i : ℕ) (rest : Schedule)
+    → Board w n → m ≤ Q → i ≤ n
+    → let es = edges j w n in
+      let st = stable (good n) (stateSum n) (mass es Q m m) in
+      st rest → st (prepend j w n m b i rest)
+sweep_stable j w n m b zero rest board h hi ok = ok
+sweep_stable j w n m b (suc i) rest board h hi ok =
+    let es = edges j w n in
+    let t = site_tapes j w n m b i in
+    let s = reversible (good n) (stateSum n) (mass es Q m m) t (stateExt n) (stateMul n)
+                  (site_law j w n m b i board h omega) in
+    sweep_stable j w n m b i (t ∷ rest) board h omega (s, ok)
+
+pub row_stable : Fixed → (j : List ℤ) (w n seed k m : ℕ)
+    → Board w n → seed < n → m ≤ Q
+    → let es = edges j w n in
+      stable (good n) (stateSum n) (mass es Q m m) (sweep_pair j w n seed k m)
+row_stable fixed j w n seed k m board root h =
+    let es = edges j w n in
+    let c = cluster_tapes j w n seed k m in
+    let st = reversible (good n) (stateSum n) (mass es Q m m) c (stateExt n) (stateMul n)
+         (cluster_law fixed j w n seed k m board root h) in
+    sweep_stable j w n m false n (prepend j w n m true n [ c ]) board h omega
+      (sweep_stable j w n m true n [ c ] board h omega (st, tt))
+
+abbrev pub equilibrium : List ℤ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+equilibrium j w n a b seed k =
+    let es = edges j w n in
+    let cold = sweep_pair j w n seed k a in
+    let hot = sweep_pair j w n seed k b in
+    let pt = [ swap_tapes j w n a b ] in
+    let pi = gibbs es Q a b in
+    (y : Block) → valid n y → run n cold hot pt pi y ≡ size cold hot pt * pi y
+
+pub invariant : Fixed → (j : List ℤ) (w n a b seed k : ℕ)
+    → Board w n → seed < n → a ≤ b → b ≤ Q → equilibrium j w n a b seed k
+invariant fixed j w n a b seed k board root ab hb =
+    let es = edges j w n in
+    let t = swap_tapes j w n a b in
+    let pt = reversible (good n) (stateSum n) (mass es Q a b) t (stateExt n) (stateMul n)
+          (swap_law j w n a b ab) in
+    joint_cycle es n Q a b (sweep_pair j w n seed k a) (sweep_pair j w n seed k b) [ t ]
+      (row_stable fixed j w n seed k a board root omega)
+      (row_stable fixed j w n seed k b board root hb) (pt, tt)

@@ -1,0 +1,112 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.cmr.crate.proofs.Colour use
+    Edge, Masks, Pair, event, hit, kernel, output, paint, paintExt, paintSum, three
+from Probability.Uniform use Tape, tapeExt, tapeLast, tapes, wordExt, words
+from Rattle.cmr.specs use
+    Edges, lattice_edges, multiplicity, status, tape_edges, tape_label, tip, ways
+from RattleIntegers.Integer use pos, ℤ
+from native.Bool use eqb, ltb
+from native.List use get_or, get_or-append, get_or-append_right, length
+from std.Bool use cond
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+below : (d p a b : ℕ) → d ≤ p
+    → words d (λ x. cond (ltb x p) a b) ≡ d * a
+below zero p a b h = omega
+below (suc d) p a b h = grind_qf (below d p a b omega)
+
+pub cutoff : (d p a b : ℕ) → p ≤ d
+    → words d (λ x. cond (ltb x p) a b) ≡ p * a + (d - p) * b
+cutoff zero p a b h = grind_qf
+cutoff (suc d) p a b h =
+    let split : (p ≤ d) ⊎ (d < p) = omega in
+    elim split [
+      | inl hp ↦
+          let inc : suc d - p ≡ suc (d - p) = omega in
+          let new : cond (ltb d p) a b ≡ b = grind_qf in
+          rw (cutoff d p a b hp, inc, new) omega
+      | inr hp ↦
+          let full : p ≡ suc d = omega in
+          rw full (grind_qf (below (suc d) (suc d) a b omega))
+    ]
+
+abbrev pub weighted : ℕ → ℕ → ℕ → ℕ → (ℕ → ℕ) → ℕ
+weighted d p r t f = ways d p r t 0 * f 0 + ways d p r t 1 * f 1 + ways d p r t 2 * f 2
+
+pub labelSum : (d p r t : ℕ) (f : ℕ → ℕ) → p ≤ d → r ≤ d
+    → words d (λ x. f (tape_label p r t x)) ≡ weighted d p r t f
+labelSum d p r t f bp br =
+    let g : ℕ → ℕ = λ x. f (tape_label p r t x) in
+    let blue : t ≡ 2 → words d g ≡ p * f 1 + (d - p) * f 0 =
+      λ h. wordExt d g (λ x. cond (ltb x p) (f 1) (f 0)) (λ x hx. grind_qf)
+        ∙ cutoff d p (f 1) (f 0) bp in
+    let red : t ≡ 1 → words d g ≡ r * f 2 + (d - r) * f 0 =
+      λ h. wordExt d g (λ x. cond (ltb x r) (f 2) (f 0)) (λ x hx. grind_qf)
+        ∙ cutoff d r (f 2) (f 0) br in
+    let closed : (t ≡ 2 → ⊥) → (t ≡ 1 → ⊥) → words d g ≡ d * f 0 =
+      λ hb hr. wordExt d g (λ x. cond (ltb x d) (f 0) 0) (λ x hx. grind_qf)
+        ∙ below d d (f 0) 0 omega in
+    grind_qf
+
+abbrev pub slotEdge : List ℤ → ℕ → ℕ → ℕ → Edge
+slotEdge bonds w n m = (m / 2, tip w n m, get_or bonds m (pos 0), zero)
+
+preservePrefix : (X : Pair) (bonds : List ℤ) (xs : Tape) (x w n p r m : ℕ)
+    → m ≤ length xs
+    → tape_edges X.0 X.1 bonds (xs ++ [ x ]) w n p r m ≡ tape_edges X.0 X.1 bonds xs w n p r m
+preservePrefix X bonds xs x w n p r zero len = refl
+preservePrefix X bonds xs x w n p r (suc m) len =
+    rw (get_or-append xs [ x ] 0 m omega, preservePrefix X bonds xs x w n p r m omega) refl
+
+pub paintLast : (X : Pair) (bonds : List ℤ) (xs : Tape) (x w n p r m : ℕ)
+    → length xs ≡ m
+    → let e = slotEdge bonds w n m in
+      tape_edges X.0 X.1 bonds (xs ++ [ x ]) w n p r (suc m)
+        ≡ paint e (tape_label p r (status X.0 X.1 e) x) ∷ tape_edges X.0 X.1 bonds xs w n p r m
+paintLast X bonds xs x w n p r m len =
+    let last : get_or (xs ++ [ x ]) m 0 ≡ x =
+      let diff : m - length xs ≡ 0 = omega in
+      rw (get_or-append_right xs [ x ] 0 m omega, diff) refl in
+    rw (last, preservePrefix X bonds xs x w n p r m omega) refl
+
+-- Push the product counting measure through the exact slot labelling used
+-- by tape_cmr. The score may depend jointly on every coloured edge.
+pub paintTape : (X : Pair) (bonds : List ℤ) (w n d p r m : ℕ) (f : Edges → ℕ)
+    → p ≤ d → r ≤ d
+    → tapes d m (λ xs. f (tape_edges X.0 X.1 bonds xs w n p r m))
+      ≡ paintSum (lattice_edges bonds w n (λ z. 0) m)
+          (λ cs. multiplicity X.0 X.1 d p r cs * f cs)
+paintTape X bonds w n d p r zero f bp br = omega
+paintTape X bonds w n d p r (suc m) f bp br =
+    let e = slotEdge bonds w n m in
+    let es = lattice_edges bonds w n (λ z. 0) m in
+    let t = status X.0 X.1 e in
+    let g : Edges → ℕ → ℕ = λ cs c. f (paint e c ∷ cs) in
+    let step : Edges → ℕ = λ cs. weighted d p r t (g cs) in
+    let mult = multiplicity X.0 X.1 d p r in
+    let prefix : Tape → Edges = λ xs. tape_edges X.0 X.1 bonds xs w n p r m in
+    let full : Tape → ℕ = λ xs. f (tape_edges X.0 X.1 bonds xs w n p r (suc m)) in
+    tapeLast d m full
+    ∙ tapeExt d m (λ xs. words d (λ x. full (xs ++ [ x ]))) (λ xs. step (prefix xs))
+        (λ xs len ok.
+          wordExt d (λ x. full (xs ++ [ x ])) (λ x. g (prefix xs) (tape_label p r t x))
+              (λ x hx. ap f (paintLast X bonds xs x w n p r m len))
+          ∙ labelSum d p r t (g (prefix xs)) bp br)
+    ∙ paintTape X bonds w n d p r m step bp br
+    ∙ paintExt es (λ cs. mult cs * step cs) (three e (λ cs. mult cs * f cs)) (λ cs ok. omega)
+
+pub tapeKernel : (X Y : Pair) (bonds : List ℤ) (w n k d p r m : ℕ) (masks : Edges → Masks)
+    → p ≤ d → r ≤ d
+    → tapes d m (λ xs. cond (hit (output X (masks (tape_edges X.0 X.1 bonds xs w n p r m)) k) Y n) 1 0)
+      ≡ kernel X Y (lattice_edges bonds w n (λ z. 0) m) n k d p r masks
+tapeKernel X Y bonds w n k d p r m masks bp br =
+    let f : Edges → ℕ = λ cs. cond (hit (output X (masks cs) k) Y n) 1 0 in
+    paintTape X bonds w n d p r m f bp br
+    ∙ paintExt (lattice_edges bonds w n (λ z. 0) m)
+        (λ cs. multiplicity X.0 X.1 d p r cs * f cs)
+        (λ cs. event X Y cs n k d p r masks) (λ cs ok. grind_qf)
+
+pub blue_count : words 4 (λ x. cond (eqb (tape_label 3 2 2 x) 1) 1 0) ≡ 3
+blue_count = refl

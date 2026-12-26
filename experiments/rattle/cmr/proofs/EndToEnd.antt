@@ -1,0 +1,101 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.cmr.crate.proofs.Contract use
+    Call, Implements, correspondence, decode, inhabited, input_ext, observe, witness
+from Rattle.cmr.crate.proofs.Ensemble use Block, transpose, valid, valid_transpose
+from Probability.Finite use Dual, Normalized, compose_normalized
+from Rattle.cmr.crate.proofs.Hosting use Family, Sound, call, sample_rows, schedule_dual, sumRows
+from Rattle.cmr.crate.proofs.Kernels use Board, Q, edges
+from Rattle.cmr.crate.proofs.Ladder use Move, Rows, adjacent, allowed, chain, draws, factor, pi, shape
+from Rattle.cmr.crate.proofs.Operational use Input, columns
+from Rattle.cmr.crate.proofs.Realize use assign_good
+from Rattle.cmr.crate.proofs.Trace use exchange_trace
+from Rattle.cmr.crate.proofs.Volume use block_size, input_total
+from Rattle.cmr.specs use Returned, cycle_result
+from RattleIntegers.Integer use ℤ
+from std.List use List, [], ◌∷◌
+from std.Path use subst, sym, ◌∙◌, ◌≡◌
+
+-- Calls may return any legal search ranks. Only the output arrays and
+-- returned slot IDs enter the observable. The sole implementation premise
+-- is the deterministic clause checked on cycle at each legal input.
+abbrev pub Program : Type 0
+Program = ℕ → ℕ → ℕ → ℕ → Call
+
+abbrev pub Checked : List ℤ → ℕ → ℕ → Program → Type 0
+Checked j w n proc =
+    (s k a b : ℕ) → s < n → 0 < k → k ≤ 3 → 0 < a → a ≤ b → b ≤ Q
+    → Implements j w n s k a b (proc s k a b)
+
+pub example_program : (j : List ℤ) (w n : ℕ) → Board w n → Checked j w n (witness j w n)
+example_program j w n board s k a b root lo hi pos ab unit = inhabited j w n s k a b board root
+
+abbrev pub act : ℕ → Program → Family
+act n proc s k a b = observe n b (proc s k a b)
+
+pub sound : (j : List ℤ) (w n : ℕ) (proc : Program)
+    → Board w n → Checked j w n proc → Sound j w n (act n proc)
+sound j w n proc board ok s k a b root lo hi pos ab unit =
+    correspondence j w n s k a b (proc s k a b) board root (ok s k a b root lo hi pos ab unit)
+
+-- Equality for every initial mass (including correlated rows) and every
+-- output score. The left side runs calls on fresh arrays of bounded words.
+pub law : (j : List ℤ) (w n : ℕ) (ms : List ℕ) (ts : List Move) (proc : Program)
+    → Board w n → allowed n ms ts → Checked j w n proc
+    → Dual (sumRows n ms) (sample_rows (act n proc) ms ts) (chain j w n ms ts)
+law j w n ms ts proc board ok check =
+    schedule_dual j w n ms ts (act n proc) (sound j w n proc board check) ok
+
+pub decoded_valid : (j : List ℤ) (w n s k a b : ℕ) (x : Block) (t : Input) (r : Returned)
+    → cycle_result j w n s k a b x t r → valid n (decode r)
+decoded_valid j w n s k a b x t r ok =
+    let z = transpose r.0 in
+    let before = valid_transpose n r.0 ok.0 in
+    let after : valid n (columns j w n a r.0 t) =
+          valid_transpose n (transpose (columns j w n a r.0 t))
+            (assign_good j w n a z.0 t.2 before.0, assign_good j w n a z.1 t.3 before.1) in
+    subst (valid n) (sym (exchange_trace j w n a r.0 t.2 t.3 r.3 ok.3 ok.4)) after
+
+pub block_total : (j : List ℤ) (w n s k a b : ℕ) (op : Call)
+    → Implements j w n s k a b op → Normalized (valid n) (observe n b op) (block_size j w n s k a b)
+block_total j w n s k a b op check x hx h c same =
+    input_ext n b (λ t. h (decode (op x t))) (λ t. c)
+      (λ t ht. same (decode (op x t)) (decoded_valid j w n s k a b x t (op x t) (check x hx t ht)))
+    ∙ input_total j w n s k a b c
+
+call_total : (j : List ℤ) (w n s k : ℕ) (ms : List ℕ) (i : ℕ) (proc : Program)
+    → Checked j w n proc → s < n → 0 < k → k ≤ 3 → adjacent ms i
+    → Normalized (shape n ms) (call (act n proc) s k ms i) (factor j w n s k ms i)
+call_total j w n s k [] i proc check root lo hi ok xs h f c same = absurd ok
+call_total j w n s k (a ∷ []) zero proc check root lo hi ok xs h f c same = absurd ok
+call_total j w n s k (a ∷ b ∷ ms) zero proc check root lo hi ok [] h f c same = absurd h
+call_total j w n s k (a ∷ b ∷ ms) zero proc check root lo hi ok (x ∷ []) h f c same = absurd h.1
+call_total j w n s k (a ∷ b ∷ ms) zero proc check root lo hi ok (x ∷ y ∷ ys) h f c same =
+    block_total j w n s k a b (proc s k a b) (check s k a b root lo hi ok.0 ok.1 ok.2)
+      (x, y) (h.0, h.1.0) (λ z. f (z.0 ∷ z.1 ∷ ys)) c
+      (λ z hz. same (z.0 ∷ z.1 ∷ ys) (hz.0, (hz.1, h.1.1)))
+call_total j w n s k (m ∷ ms) (suc i) proc check root lo hi ok [] h f c same = absurd h
+call_total j w n s k (m ∷ ms) (suc i) proc check root lo hi ok (x ∷ xs) h f c same =
+    call_total j w n s k ms i proc check root lo hi ok xs h.1 (λ zs. f (x ∷ zs)) c
+      (λ zs hz. same (x ∷ zs) (h.0, hz))
+
+pub total : (j : List ℤ) (w n : ℕ) (ms : List ℕ) (ts : List Move) (proc : Program)
+    → allowed n ms ts → Checked j w n proc
+    → Normalized (shape n ms) (sample_rows (act n proc) ms ts) (draws j w n ms ts)
+total j w n ms [] proc ok check x hx f c same = omega (same x hx)
+total j w n ms (t ∷ ts) proc ok check x hx f c same =
+    compose_normalized (shape n ms) (call (act n proc) t.1 t.2 ms t.0)
+      (sample_rows (act n proc) ms ts) (factor j w n t.1 t.2 ms t.0) (draws j w n ms ts)
+      (call_total j w n t.1 t.2 ms t.0 proc check ok.1 ok.2 ok.3 ok.0)
+      (total j w n ms ts proc ok.4 check) x hx f c same
+
+-- Positive tape and Gibbs normalizers, total count at each starting state
+-- and invariance for all scores of the decoded output.
+abbrev pub Equilibrium : List ℤ → ℕ → ℕ → List ℕ → List Move → Program → Type 0
+Equilibrium j w n ms ts proc =
+    let sample = sample_rows (act n proc) ms ts in
+    let sum = sumRows n ms in
+    let p = pi (edges j w n) ms in
+    let v = draws j w n ms ts in
+    (0 < v) × (0 < sum p)
+    × ((x : Rows) → shape n ms x → sample x (λ _. 1) ≡ v)
+    × ((h : Rows → ℕ) → sum (λ x. p x * sample x h) ≡ v * sum (λ y. p y * h y))

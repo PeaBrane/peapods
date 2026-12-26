@@ -1,4 +1,5 @@
 from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Probability.Metropolis as Metropolis
 from RattleIntegers.Integer use ltb_ℤ, negative_part, pos, positive_part, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌
 from native.Bool use eqb, ltb
 from native.List use get_or, length, set
@@ -227,3 +228,160 @@ flux a b x y u g n pb pr =
     → (es : Edges) → legal u g n es
     → weight a b d p r es * multiplicity a b d p r es
       ≡ weight x y d p r es * multiplicity x y d p r es
+
+-- q = m / 2^31. Represent both q and its square on the same draw grid.
+abbrev pub blue_cut : ℕ → ℕ
+blue_cut m = 4611686018427387904 - m * m
+
+abbrev pub red_cut : ℕ → ℕ
+red_cut m = 4611686018427387904 - m * 2147483648
+
+-- Compare the first k entries with a, failing closed on a short tape.
+abbrev pub accept_prefix : ℕ → ℕ → List ℕ → Bool
+accept_prefix = Metropolis.accept_prefix
+
+abbrev pub defect : List Bool → List ℤ → ℕ → ℕ → ℕ → ℕ → Bool → ℕ
+defect s bonds w n i d flip =
+    let j = get_or bonds (slot w n i d) (pos 0) in
+    let x = toggle (get_or s i false) flip in
+    let y = get_or s (dest w n i d) false in
+    cond (sat x y j) 0 1
+
+abbrev pub local_cost : List Bool → List ℤ → ℕ → ℕ → ℕ → Bool → ℕ
+local_cost s bonds w n i flip =
+    defect s bonds w n i 0 flip + defect s bonds w n i 1 flip
+      + defect s bonds w n i 2 flip + defect s bonds w n i 3 flip
+
+abbrev pub site_accept : List Bool → List ℤ → List ℕ → ℕ → ℕ → ℕ → ℕ → Bool
+site_accept s bonds xs w n m i =
+    accept_prefix m (local_cost s bonds w n i true - local_cost s bonds w n i false) xs
+
+abbrev pub sweep : List Bool → List ℤ → List (List ℕ) → ℕ → ℕ → ℕ → ℕ → List Bool
+sweep s bonds tape w n m zero = s
+sweep s bonds tape w n m (suc i) =
+    let x = sweep s bonds tape w n m i in
+    cond (site_accept x bonds (get_or tape i []) w n m i) (set x i (not (get_or x i false))) x
+
+abbrev pub defects : List Bool → List ℤ → ℕ → ℕ → ℕ → ℕ
+defects s bonds w n zero = 0
+defects s bonds w n (suc i) =
+    defects s bonds w n i + defect s bonds w n i 0 false + defect s bonds w n i 2 false
+
+abbrev pub swap_accept : List Bool → List Bool → List ℤ → List ℕ → ℕ → ℕ → ℕ → Bool
+swap_accept a b bonds tape w n cold =
+    accept_prefix cold (defects b bonds w n n - defects a bonds w n n) tape
+
+abbrev pub swap_slots :
+    List Bool → List Bool → List ℤ → List ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ × ℕ
+swap_slots a b bonds tape w n cold left right =
+    cond (swap_accept a b bonds tape w n cold) (right, left) (left, right)
+
+-- The traversal and queue predicates follow ../wolff.
+-- The queue is a bijection from [0,t) to the marked sites. Rank 0 means absent.
+abbrev pub indexed : List ℕ → List ℕ → ℕ → ℕ → Type 0
+indexed m q n t =
+    (count m n ≡ t)
+    × ((k : ℕ) → k < t → (get_or q k 0 < n) × (get_or m (get_or q k 0) 0 ≡ k + 1))
+    × ((i : ℕ) → i < n → marked m i → (get_or m i 0 ≤ t) × (get_or q (get_or m i 0 - 1) 0 ≡ i))
+
+-- Membership in every closed set that contains the seed characterizes reachability.
+abbrev pub qclosed : List Bool → ℕ → ℕ → ℕ → (ℕ → Bool) → Type 0
+qclosed a w n seed p =
+    (p seed ≡ true)
+    × ((i d : ℕ)
+        → i < n
+        → d < 4
+        → p i ≡ true
+        → get_or a (slot w n i d) false ≡ true
+        → p (dest w n i d) ≡ true)
+
+abbrev pub sound : List Bool → ℕ → ℕ → ℕ → List ℕ → Type 0
+sound a w n seed m =
+    (p : ℕ → Bool) → qclosed a w n seed p → (i : ℕ) → i < n → marked m i → p i ≡ true
+
+abbrev pub scanned : List Bool → ℕ → ℕ → List ℕ → List ℕ → ℕ → Type 0
+scanned a w n m q c =
+    (k d : ℕ)
+    → d < 4
+    → 4 * k + d < c
+    → get_or a (slot w n (get_or q k 0) d) false ≡ true
+    → marked m (dest w n (get_or q k 0) d)
+
+abbrev pub component : List Bool → ℕ → ℕ → ℕ → List ℕ → Type 0
+component a w n seed m = qclosed a w n seed (λ i. ltb 0 (get_or m i 0)) × sound a w n seed m
+
+abbrev pub tip : ℕ → ℕ → ℕ → ℕ
+tip w n k = dest w n (k / 2) (2 * (k % 2))
+
+abbrev pub active : Bool → ℕ → Bool
+active grey c = cond grey (ltb 0 c) (eqb c 1)
+
+abbrev pub closed : (A : Type 0) → Bool → Edges → (ℕ → A) → Type 0
+closed A grey [] f = grey ≡ grey
+closed A grey (e ∷ es) f =
+    (active grey e.3 ≡ true → f e.0 ≡ f e.1) × closed A grey es f
+
+abbrev pub exact : Bool → ℕ → ℕ → Edges → List ℕ → Type 0
+exact grey n seed es m =
+    (live m seed ≡ true) × closed Bool grey es (live m)
+    × ((f : ℕ → Bool) → f seed ≡ true → closed Bool grey es f
+        → (i : ℕ) → i < n → live m i ≡ true → f i ≡ true)
+
+-- One tape word per physical edge. Each word determines at most one colour.
+abbrev pub tape_label : ℕ → ℕ → ℕ → ℕ → ℕ
+tape_label pb pr t word =
+    cond (eqb t 2) (cond (ltb word pb) 1 0)
+      (cond (eqb t 1) (cond (ltb word pr) 2 0) 0)
+
+abbrev pub tape_colour :
+    List Bool → List Bool → List ℤ → List ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+tape_colour a b bonds tape w n pb pr z =
+    let e : ℕ × ℕ × ℤ × ℕ = (z / 2, tip w n z, get_or bonds z (pos 0), zero) in
+    tape_label pb pr (status a b e) (get_or tape z 0)
+
+abbrev pub lattice_edges : List ℤ → ℕ → ℕ → (ℕ → ℕ) → ℕ → Edges
+lattice_edges bonds w n c zero = []
+lattice_edges bonds w n c (suc z) =
+    (z / 2, tip w n z, get_or bonds z (pos 0), c z) ∷ lattice_edges bonds w n c z
+
+abbrev pub tape_edges :
+    List Bool → List Bool → List ℤ → List ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Edges
+tape_edges a b bonds tape w n pb pr =
+    lattice_edges bonds w n (tape_colour a b bonds tape w n pb pr)
+
+abbrev pub slot_mask : Bool → List Bool → (ℕ → ℕ) → ℕ → Type 0
+slot_mask grey mask c k =
+    (z : ℕ) → z < k → get_or mask z false ≡ active grey (c z)
+
+-- A row executes both site sweeps before evaluating the bond colours.
+abbrev pub row_result :
+    ℕ → ℕ → List ℤ → ℕ → ℕ → ℕ → List Bool → List Bool → List (List ℕ) → List (List ℕ)
+    → List ℕ → List ℕ → List ℕ → List Bool → List Bool → Type 0
+row_result w n bonds m seed k a b sa sb tape u g x y =
+    let l = sweep a bonds sa w n m n in
+    let r = sweep b bonds sb w n m n in
+    let es = tape_edges l r bonds tape w n (blue_cut m) (red_cut m) (2 * n) in
+    exact false n seed es u × exact true n seed es g × updated l r x y u g k n
+
+-- One proposition shared by the executable postcondition and the sampler
+-- theorem. Inputs group the three cold tapes, three hot tapes and two swaps.
+abbrev pub RowTapes : Type 0
+RowTapes = List (List ℕ) × List (List ℕ) × List ℕ
+
+abbrev pub CycleInput : Type 0
+CycleInput = RowTapes × RowTapes × List ℕ × List ℕ
+
+abbrev pub Replicas : Type 0
+Replicas = (List Bool × List Bool) × (List Bool × List Bool)
+
+abbrev pub Returned : Type 0
+Returned = Replicas × (List ℕ × List ℕ) × (List ℕ × List ℕ) × ((ℕ × ℕ) × (ℕ × ℕ))
+
+abbrev pub cycle_result : List ℤ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Replicas → CycleInput → Returned → Type 0
+cycle_result j w n s k a b x t r =
+    let z = r.0 in
+    (((length z.0.0 ≡ n) × (length z.0.1 ≡ n)) × ((length z.1.0 ≡ n) × (length z.1.1 ≡ n)))
+    × row_result w n j a s k x.0.0 x.0.1 t.0.0 t.0.1 t.0.2 r.1.0 r.1.1 z.0.0 z.0.1
+    × row_result w n j b s k x.1.0 x.1.1 t.1.0 t.1.1 t.1.2 r.2.0 r.2.1 z.1.0 z.1.1
+    × (r.3.0 ≡ swap_slots z.0.0 z.1.0 j t.2 w n a 0 2)
+    × (r.3.1 ≡ swap_slots z.0.1 z.1.1 j t.3 w n a 1 3)

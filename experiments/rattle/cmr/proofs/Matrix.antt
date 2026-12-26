@@ -1,0 +1,120 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.cmr.crate.proofs.Colour use Pair
+from Probability.Uniform use inRange, power, tape_constant, tapeExt, tapes
+from Rattle.cmr.crate.proofs.Execution use site_move
+from Rattle.cmr.crate.proofs.Kernels use Q
+from Rattle.cmr.crate.proofs.Trace use Tape, feed, local
+from RattleIntegers.Integer use ℤ
+from native.List use get_or, get_or-append, get_or-append_right, length, lengths
+from native.Nat use mul_assoc, mul_comm
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+-- A raw site tape is an array of rows. Even a visit that accepts without
+-- inspecting its row has all four independent words in the input space.
+abbrev pub matrix : ℕ → (Tape → ℕ) → ℕ
+matrix zero f = f []
+matrix (suc i) f = matrix i (λ t. tapes Q 4 (λ u. f (t ++ [ u ])))
+
+abbrev pub validTape : ℕ → Tape → Type 0
+validTape i t = (length t ≡ i)
+    × ((r : ℕ) → r < i → (length (get_or t r []) ≡ 4) × inRange Q (get_or t r []))
+
+last_row : (t : Tape) (i : ℕ) (u : List ℕ)
+    → length t ≡ i → get_or (t ++ [ u ]) i [] ≡ u
+last_row t i u len =
+    let diff : i - length t ≡ 0 = omega in
+    rw (get_or-append_right t [ u ] [] i omega, diff) refl
+
+extend_valid : (i : ℕ) (t : Tape) (u : List ℕ)
+    → validTape i t → length u ≡ 4 → inRange Q u → validTape (suc i) (t ++ [ u ])
+extend_valid i t u ok len bound =
+    (grind lengths, λ r hr.
+      let split : (r < i) ⊎ (r ≡ i) = omega in
+      elim split [
+        | inl before ↦ rw (get_or-append t [ u ] [] r omega) (ok.1 r before)
+        | inr here ↦ rw (here, last_row t i u ok.0) (len, bound)
+      ])
+
+pub matrixExt : (i : ℕ) (f g : Tape → ℕ)
+    → ((t : Tape) → validTape i t → f t ≡ g t)
+    → matrix i f ≡ matrix i g
+matrixExt zero f g h = h [] (refl, λ r hr. absurd omega)
+matrixExt (suc i) f g h =
+    matrixExt i (λ t. tapes Q 4 (λ u. f (t ++ [ u ]))) (λ t. tapes Q 4 (λ u. g (t ++ [ u ])))
+      (λ t ok. tapeExt Q 4 (λ u. f (t ++ [ u ])) (λ u. g (t ++ [ u ]))
+        (λ u len bound. h (t ++ [ u ]) (extend_valid i t u ok len bound)))
+
+pub matrix_constant : (i c : ℕ) → matrix i (λ t. c) ≡ c * power (power Q 4) i
+matrix_constant zero c = omega
+matrix_constant (suc i) c =
+    let a = power Q 4 in
+    ap (λ v. matrix i (λ t. v)) (tape_constant Q 4 c)
+    ∙ matrix_constant i (c * a)
+    ∙ mul_assoc c a (power a i)
+    ∙ ap (λ v. c * v) (mul_comm a (power a i))
+
+-- Run the first i visits. This is the state before site i is reached.
+abbrev prefix : List ℤ → ℕ → ℕ → ℕ → Bool → Tape → ℕ → Pair → Pair
+prefix j w n m b t zero x = x
+prefix j w n m b t (suc i) x =
+    site_move j w n m b i (prefix j w n m b t i x) (get_or t i [])
+
+feed_prefix : (j : List ℤ) (w n m : ℕ) (b : Bool) (t : Tape) (i : ℕ)
+    (next : Pair → Pair) (x : Pair)
+    → feed j w n m b t i next x ≡ next (prefix j w n m b t i x)
+feed_prefix j w n m b t zero next x = refl
+feed_prefix j w n m b t (suc i) next x =
+    feed_prefix j w n m b t i (λ y. next (site_move j w n m b i y (get_or t i []))) x
+
+prefix_stable : (j : List ℤ) (w n m : ℕ) (b : Bool) (t : Tape) (u : List ℕ) (i : ℕ)
+    (x : Pair) → i ≤ length t
+    → prefix j w n m b (t ++ [ u ]) i x ≡ prefix j w n m b t i x
+prefix_stable j w n m b t u zero x len = refl
+prefix_stable j w n m b t u (suc i) x len =
+    ap (λ y. site_move j w n m b i y (get_or (t ++ [ u ]) i []))
+        (prefix_stable j w n m b t u i x omega)
+    ∙ ap (site_move j w n m b i (prefix j w n m b t i x)) (get_or-append t [ u ] [] i omega)
+
+prefix_last : (j : List ℤ) (w n m : ℕ) (b : Bool) (t : Tape) (u : List ℕ) (i : ℕ)
+    (x : Pair) → length t ≡ i
+    → prefix j w n m b (t ++ [ u ]) (suc i) x ≡ site_move j w n m b i (prefix j w n m b t i x) u
+prefix_last j w n m b t u i x len =
+    ap (λ y. site_move j w n m b i y (get_or (t ++ [ u ]) i []))
+        (prefix_stable j w n m b t u i x omega)
+    ∙ ap (site_move j w n m b i (prefix j w n m b t i x)) (last_row t i u len)
+
+-- In the iterated sum each visit draws a fresh row, conditional only on
+-- the current spin pair. The continuation includes every subsequent visit.
+abbrev pub walk : List ℤ → ℕ → ℕ → ℕ → Bool → ℕ → Pair → (Pair → ℕ) → ℕ
+walk j w n m b zero x f = f x
+walk j w n m b (suc i) x f =
+    walk j w n m b i x (λ y. tapes Q 4 (λ u. f (site_move j w n m b i y u)))
+
+prefix_law : (j : List ℤ) (w n m : ℕ) (b : Bool) (i : ℕ) (x : Pair) (f : Pair → ℕ)
+    → matrix i (λ t. f (prefix j w n m b t i x)) ≡ walk j w n m b i x f
+prefix_law j w n m b zero x f = refl
+prefix_law j w n m b (suc i) x f =
+    let act : Pair → List ℕ → ℕ = λ y u. f (site_move j w n m b i y u) in
+    let full : Tape → List ℕ → ℕ = λ t u. f (prefix j w n m b (t ++ [ u ]) (suc i) x) in
+    let step : Pair → ℕ = λ y. tapes Q 4 (act y) in
+    matrixExt i (λ t. tapes Q 4 (full t)) (λ t. step (prefix j w n m b t i x))
+        (λ t ok. tapeExt Q 4 (full t) (act (prefix j w n m b t i x))
+          (λ u len bound. ap f (prefix_last j w n m b t u i x ok.0)))
+    ∙ prefix_law j w n m b i x step
+
+pub local_law : (j : List ℤ) (w n m : ℕ) (x : Pair) (f : Pair → ℕ)
+    → matrix n (λ ta. matrix n (λ tb. f (local j w n m ta tb x)))
+      ≡ walk j w n m false n x (λ y. walk j w n m true n y f)
+local_law j w n m x f =
+    let first : Tape → Pair = λ ta. prefix j w n m false ta n x in
+    let last : Pair → ℕ = λ y. walk j w n m true n y f in
+    matrixExt n (λ ta. matrix n (λ tb. f (local j w n m ta tb x))) (λ ta. last (first ta))
+      (λ ta ok.
+        matrixExt n (λ tb. f (local j w n m ta tb x)) (λ tb. f (prefix j w n m true tb n (first ta)))
+          (λ tb good. ap f (feed_prefix j w n m false ta n (feed j w n m true tb n (λ z. z)) x
+                         ∙ feed_prefix j w n m true tb n (λ z. z) (first ta)))
+        ∙ prefix_law j w n m true n (first ta) f)
+    ∙ prefix_law j w n m false n x last

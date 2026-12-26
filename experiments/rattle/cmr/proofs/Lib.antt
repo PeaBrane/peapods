@@ -1,9 +1,11 @@
 from RattleGenerated.Prelude use ThisTarget, inl, inr
 mod proofs ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌/◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Probability.Finite as Finite
 use Rattle.cmr.crate.needs as needs
+from Rattle.cmr.crate.proofs.Geometry use queue_exact, queue_legal, queue_nested
 from Rattle.cmr.specs use
-    Edges, action, admissible, advance, count, legal, level, live, marked, mass, multiplicity,
+    tape_edges, dest, indexed, slot, sound, tape_colour, Edges, accept_prefix, action, admissible, advance, count, legal, level, live, marked, mass, multiplicity,
     neighbours, skip, status, updated, ways, weight
 from Rattle.core.specs.Lemmas.Auto use with_elements
 from RattleIntegers.Integer use ℤ
@@ -13,7 +15,26 @@ from native.List use get_or, get_or-set-ne, get_or-set_same, length, set
 from native.Nat use add-suc, add-zero, mul_assoc, mul_comm
 from std.Bool use Bool, cond, false, not, true
 from std.List use List, [], ◌∷◌
-from std.Path use ap, refl, ◌≡◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+pub mod Colour
+pub mod Contract
+pub mod Delta
+pub mod EndToEnd
+pub mod Exchange
+pub mod Ensemble
+pub mod Execution
+pub mod Fubini
+pub mod Geometry
+pub mod Hosting
+pub mod Kernels
+pub mod Ladder
+pub mod Matrix
+pub mod Operational
+pub mod PaintTape
+pub mod Realize
+pub mod Trace
+pub mod Volume
 
 pub count_le : (m : List ℕ) (n : ℕ) → count m n ≤ n
 count_le m zero = omega
@@ -37,8 +58,18 @@ pub skip_add : (g : List ℕ) (a b : ℕ) → skip (skip g a) b ≡ skip g (a + 
 skip_add g a zero = rw (add-zero a) refl
 skip_add g a (suc b) = rw (add-suc a b) (ap advance (skip_add g a b))
 
+pub prefix_nil : (a k : ℕ) → accept_prefix a k [] ≡ eqb k 0
+prefix_nil a zero = refl
+prefix_nil a (suc k) = grind_qf
+
+pub prefix_cons : (a k x : ℕ) (xs : List ℕ)
+    → accept_prefix a k (x ∷ xs)
+      ≡ cond (eqb k 0) true (cond (ltb x a) (accept_prefix a (k - 1) xs) false)
+prefix_cons a zero x xs = refl
+prefix_cons a (suc k) x xs = grind_qf
+
 pub ruleset default_tactic =
-    (with_elements, get_or-set_same, get_or-set-ne, count_le, count_free, count_set, skip_add)
+    (prefix_nil, prefix_cons, with_elements, get_or-set_same, get_or-set-ne, count_le, count_free, count_set, skip_add)
 
 pub visit-in_bounds-s {𝓁} : needs.visit-in_bounds-s-goal {𝓁}
 visit-in_bounds-s k =
@@ -172,3 +203,170 @@ cmr-returns-clause-flux k p r hp hr bp br relation es ok =
         k.apply-moved.ensures.spins in
     balance a.a.old a.b.old a.a.new a.b.new a.blue.new a.grey.new a.n a.k 4611686018427387904 p r es
       bp br relation ok flip
+
+-- Queue insertion and scan preservation from ../wolff/proofs/Lib.antt.
+pub add_index : (m q : List ℕ) (n t j : ℕ)
+    → length m ≡ n
+    → length q ≡ n
+    → indexed m q n t
+    → j < n
+    → get_or m j 0 ≡ 0
+    → indexed (set m j (t + 1)) (set q t j) n (t + 1)
+add_index m q n t j lm lq before ok free =
+    let space : t < n = grind (count_free m n j ok free) in
+    (grind (count_set m n j (t + 1) omega free omega),
+      λ k hk. grind (before.1 k, get_or-set_same, get_or-set-ne),
+      λ i hi h. grind (before.2 i hi, get_or-set_same, get_or-set-ne))
+
+pub push_sound : (a : List Bool) (w n seed : ℕ) (m : List ℕ) (i d t : ℕ)
+    → sound a w n seed m
+    → i < n
+    → marked m i
+    → d < 4
+    → get_or a (slot w n i d) false ≡ true
+    → sound a w n seed (set m (dest w n i d) (t + 1))
+push_sound a w n seed m i d t prior hi parent hd edge p reach j hj found =
+    let ip = prior p reach i hi parent in
+    let jp = reach.1 i d hi hd ip edge in grind (get_or-set-ne, prior p reach j hj)
+
+pub zero_count : (m : List ℕ) (n : ℕ) → ((i : ℕ) → i < n → get_or m i 0 ≡ 0) → count m n ≡ 0
+zero_count m zero f = refl
+zero_count m (suc n) f = let ih = zero_count m n λ i p. f i omega in grind (f n omega)
+
+pub clear-returns-clause-none {𝓁} : needs.clear-returns-clause-none-goal {𝓁}
+clear-returns-clause-none k = zero_count _ _ λ j h. grind (k.loop-i.invariant.2 j)
+
+pub grow-loop-c-init {𝓁} : needs.grow-loop-c-init-goal {𝓁}
+grow-loop-c-init k =
+    let m = k.borrow-clear.new in
+    let a = k.args in
+    let empty = k.clear.ensures.empty in
+    let start : indexed m a.q.old a.n 0 = (grind_qf, λ j h. omega, λ i hi p. grind (empty i)) in
+    (omega, omega, omega, refl, refl, grind get_or-set_same,
+      add_index m a.q.old a.n 0 a.seed grind_qf k.requires.capacity start k.requires.root
+        (empty a.seed omega),
+      λ p hp i hi h. grind (get_or-set-ne, empty i), λ x d hd h active. omega)
+
+pub grow-in_bounds-q-3 {𝓁} : needs.grow-in_bounds-q-3-goal {𝓁}
+grow-in_bounds-q-3 k =
+    let step =
+      count_free k.loop-c.m k.args.n k.edge-j.result.0 k.edge-j.ensures.valid.0
+        (grind with_elements) in
+    grind with_elements
+
+-- The old queue prefix stays fixed in both branches. For a fresh site,
+-- transfer reachability from its parent before assigning the new rank.
+pub grow-loop-c-preserved {𝓁} : needs.grow-loop-c-preserved-goal {𝓁}
+grow-loop-c-preserved k =
+    let a = k.args in
+    let l = k.loop-c in
+    let inv = l.invariant in
+    let i = k.element-q-2.value in
+    let d = l.c % 4 in
+    let j = k.edge-j.result.0 in
+    let found = inv.6.1 (l.c / 4) omega in
+    let hi : i < a.n = grind with_elements in
+    let parent : marked l.m i = grind with_elements in
+    let hj = k.edge-j.ensures.valid.0 in
+    elim k.after-if-a.branch [
+      | inl way ↦
+          let free : get_or l.m j 0 ≡ 0 = grind with_elements in
+          let space = count_free l.m a.n j hj free in
+          let on : get_or a.a.now (slot a.w a.n i d) false ≡ true = grind with_elements in
+          let next = push_sound a.a.now a.w a.n a.seed l.m i d l.t inv.7 hi parent omega on in
+          let idx =
+            add_index l.m l.q a.n l.t j (grind with_elements) (grind with_elements) inv.6 hj free in
+          rw (way.m-is, way.q-is, way.t-is, way.t.is, k.c.is) (omega, grind_qf, omega, refl, refl,
+              grind (get_or-set_same, get_or-set-ne), idx, rw k.edge-j.ensures.vertex next,
+              λ x y hy hxy active.
+                grind (with_elements, get_or-set_same, get_or-set-ne, inv.8 x y hy))
+      | inr way ↦
+          rw (way.m-is, way.q-is, way.t-is, k.c.is) (omega, inv.1, inv.2, refl, refl, inv.5, inv.6,
+              inv.7, λ x y hy hxy active. grind (with_elements, inv.8 x y hy))
+    ]
+
+pub paint_bond-returns-clause-label {𝓁} : needs.paint_bond-returns-clause-label-goal {𝓁}
+unfolding level
+paint_bond-returns-clause-label k = grind_qf
+
+pub tape_cmr-returns-clause-blue_exact {𝓁} : needs.tape_cmr-returns-clause-blue_exact-goal {𝓁}
+tape_cmr-returns-clause-blue_exact k =
+    let a = k.args in
+    let c = tape_colour a.a.old a.b.old a.bonds.now a.tape.now a.w a.n a.pb a.pr in
+    rw k.end-blue
+      (queue_exact false a.bonds.now a.w a.n a.seed c k.borrow-paint_masks-2.new k.borrow-grow-2.new
+        k.requires.width k.requires.rows k.requires.rectangular
+        k.paint_masks.ensures.blue k.grow-first.ensures.exact)
+
+pub tape_cmr-returns-clause-grey_exact {𝓁} : needs.tape_cmr-returns-clause-grey_exact-goal {𝓁}
+tape_cmr-returns-clause-grey_exact k =
+    let a = k.args in
+    let c = tape_colour a.a.old a.b.old a.bonds.now a.tape.now a.w a.n a.pb a.pr in
+    rw k.end-grey
+      (queue_exact true a.bonds.now a.w a.n a.seed c k.borrow-paint_masks.new k.borrow-grow-4.new
+        k.requires.width k.requires.rows k.requires.rectangular
+        k.paint_masks.ensures.grey k.grow-second.ensures.exact)
+
+pub tape_cmr-returns-clause-nested {𝓁} : needs.tape_cmr-returns-clause-nested-goal {𝓁}
+tape_cmr-returns-clause-nested k =
+    let a = k.args in
+    let es = tape_edges a.a.old a.b.old a.bonds.now a.tape.now a.w a.n a.pb a.pr (2 * a.n) in
+    queue_nested a.n a.seed es a.blue.new a.grey.new
+      (tape_cmr-returns-clause-blue_exact k) (tape_cmr-returns-clause-grey_exact k)
+
+pub tape_cmr-returns-clause-compatible {𝓁} : needs.tape_cmr-returns-clause-compatible-goal {𝓁}
+tape_cmr-returns-clause-compatible k =
+    let a = k.args in
+    let c = tape_colour a.a.old a.b.old a.bonds.now a.tape.now a.w a.n a.pb a.pr in
+    queue_legal a.bonds.now a.w a.n c a.blue.new a.grey.new (2 * a.n)
+      k.requires.width k.requires.rows k.requires.rectangular omega (λ z. grind_qf)
+      (tape_cmr-returns-clause-blue_exact k).1 (tape_cmr-returns-clause-grey_exact k).1
+
+pub cuts-returns-clause-compatible {𝓁} : needs.cuts-returns-clause-compatible-goal {𝓁}
+cuts-returns-clause-compatible k = (Exchange.pair_cutoffs k.args.m 2147483648 k.requires.unit).2
+
+-- Supply the edge product proof here. No balance, normalisation or
+-- stationarity hypotheses are left to the caller.
+pub equilibrium_cycle : (j : List ℤ) (w n cold hot seed k : ℕ)
+    → Kernels.Board w n → seed < n → 0 < cold → cold ≤ hot → hot ≤ Kernels.Q
+    → Execution.equilibrium j w n cold hot seed k
+equilibrium_cycle j w n cold hot seed k board root positive ordered unit =
+    Execution.invariant balance j w n cold hot seed k board root ordered unit
+
+-- Arbitrary finite schedules of overlapping adjacent blocks. A move's
+-- index, seed and flip choice are fixed before the input is sampled.
+pub ladder_equilibrium : (j : List ℤ) (w n : ℕ) (ms : List ℕ) (ts : List Ladder.Move)
+    → Kernels.Board w n → Ladder.allowed n ms ts
+    → let p = Ladder.pi (Kernels.edges j w n) ms in
+      let v = Ladder.draws j w n ms ts in
+      (0 < v) × ((ys : Ladder.Rows) → Ladder.shape n ms ys → Ladder.chain j w n ms ts p ys ≡ v * p ys)
+ladder_equilibrium j w n ms ts board ok =
+    (Ladder.draws_pos j w n ms ts ok,
+     λ ys h. Ladder.compose balance j w n ms ts 1 (Ladder.pi (Kernels.edges j w n) ms)
+               board ok (λ xs hx. omega) ys h ∙ (omega))
+
+-- End-to-end under the uniform product of the input tapes. Any call
+-- satisfying cycle's checked postcondition has this same law.
+pub program_equilibrium : (j : List ℤ) (w n : ℕ) (ms : List ℕ) (ts : List Ladder.Move)
+    (proc : EndToEnd.Program)
+    → Kernels.Board w n → Ladder.grid ms → Ladder.allowed n ms ts → EndToEnd.Checked j w n proc
+    → EndToEnd.Equilibrium j w n ms ts proc
+program_equilibrium j w n ms ts proc board grid ok check =
+    let proof = ladder_equilibrium j w n ms ts board ok in
+    let op = Hosting.sample_rows (EndToEnd.act n proc) ms ts in
+    let es = Kernels.edges j w n in
+    (proof.0,
+     Hosting.sum_pos n ms (Ladder.pi es ms) (Ladder.pi_pos es n ms grid),
+     (λ x hx. EndToEnd.total j w n ms ts proc ok check x hx (λ _. 1) 1 (λ y hy. refl) ∙ (omega)),
+     Finite.invariant (Ladder.shape n ms) (Hosting.sumRows n ms) op (Ladder.chain j w n ms ts)
+       (Ladder.pi (Kernels.edges j w n) ms) (Ladder.draws j w n ms ts)
+       (Hosting.sum_ext n ms) (Hosting.sum_scale n ms)
+       (EndToEnd.law j w n ms ts proc board ok check) proof.1)
+
+-- The constructive implementation discharges the entire contract premise.
+pub reference_equilibrium : (j : List ℤ) (w n : ℕ) (ms : List ℕ) (ts : List Ladder.Move)
+    → Kernels.Board w n → Ladder.grid ms → Ladder.allowed n ms ts
+    → EndToEnd.Equilibrium j w n ms ts (Contract.witness j w n)
+reference_equilibrium j w n ms ts board grid ok =
+    program_equilibrium j w n ms ts (Contract.witness j w n) board grid ok
+      (EndToEnd.example_program j w n board)

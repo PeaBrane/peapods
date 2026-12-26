@@ -1,5 +1,12 @@
+load("//bazel:proofs.bzl", "rattle_logic")
 load("//bazel:rules.bzl", "rattle_binary")
+
+rattle_logic(
+    name = "cmr_logic",
+    libraries = {"//pilot/probability:probability": "Probability"},
+)
 
 rattle_binary(
     name = "cmr",
+    logic = ":cmr_logic",
 )

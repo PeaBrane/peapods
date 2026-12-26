@@ -1,5 +1,11 @@
 # Rattle pilot for Peapods
 
+The [replica benchmark](upstream/README.md) runs the upstream
+`rattle-parallel` and `rattle-rand` libraries against Rayon and Peapods.
+That timing target has proofs disabled. The [CMR equilibrium proof](cmr/README.md)
+imports [AnTT Probability v0.1.0](https://github.com/PeaBrane/antt-probability/releases/tag/v0.1.0)
+and checks a separate finite model.
+
 This experiment asks whether the sequential, unit-coupling Ising sweep can
 keep its speed and produce a smaller standalone executable on x86-64 Linux.
 The timed Rust optimization is in the four-system square loop. Follow-up
@@ -268,7 +274,18 @@ bond draws. The production DFS samples lazily. Their memberships matched
 for every 3×3 mask and seed with the same active edges. The timing and
 size tables above cover single-spin sweeps only.
 
-## A two-replica CMR move
+## Two-replica CMR and replica exchange
+
+The [exact cycle](cmr/README.md#equilibrium-on-a-temperature-ladder)
+combines Metropolis sweeps, indexed CMR bond draws and replica exchange.
+For two replicas per temperature on the signed 2D lattice,
+[`program_equilibrium`](cmr/proofs/Lib.antt) proves that counting the
+decoded outputs of calls satisfying the checked `cycle` contract preserves
+the product Gibbs law. The proof covers fixed sequences of overlapping
+adjacent blocks, independent uniform integer tapes and a common rational
+weight grid. The host scheduler and random source remain external.
+The whole cycle can violate detailed balance. The pilot timings above
+cover the single-spin kernels only.
 
 The [CMR program and proof](cmr/README.md) follow the lazy search used by
 Peapods. Both masks, final spins, moved-site count and generator state

@@ -1,0 +1,123 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.cmr.crate.proofs.Colour use Pair, extend, four, good, stateExt, stateSum
+from Rattle.cmr.crate.proofs.Ensemble use Block, run
+from Rattle.cmr.crate.proofs.Execution use swap_tapes, sweep_pair
+from Probability.Finite use
+    Commute, Dual, Ext, Linear, Sampler, Scale, Sum, Transfer, bind, bind_linear,
+    compose, map, map_linear, unit, unit_linear
+from Rattle.cmr.crate.proofs.Fubini use allBlocks, commute, pair_space
+from Rattle.cmr.crate.proofs.Kernels use Q
+from Rattle.cmr.crate.proofs.Ladder use Move, Rows, adjacent, allowed, chain, hop, shape
+from RattleIntegers.Integer use ℤ
+from native.List use lengths
+from std.Bool use false
+from std.List use List, [], ◌∷◌
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub Family : Type 0
+Family = ℕ → ℕ → ℕ → ℕ → Sampler Block
+
+abbrev pub Sound : List ℤ → ℕ → ℕ → Family → Type 0
+Sound j w n act =
+    (s k a b : ℕ) → s < n → 0 < k → k ≤ 3 → 0 < a → a ≤ b → b ≤ Q
+    → Dual (allBlocks n) (act s k a b)
+        (run n (sweep_pair j w n s k a) (sweep_pair j w n s k b) [ swap_tapes j w n a b ])
+
+abbrev pub sumRows : ℕ → List ℕ → Sum Rows
+sumRows n [] f = f []
+sumRows n (m ∷ ms) f = stateSum n (λ x. sumRows n ms (λ xs. f (x ∷ xs)))
+
+pub sum_ext : (n : ℕ) (ms : List ℕ) → Ext (shape n ms) (sumRows n ms)
+sum_ext n [] f g same = same [] tt
+sum_ext n (m ∷ ms) f g same =
+    stateExt n (λ x. sumRows n ms (λ xs. f (x ∷ xs))) (λ x. sumRows n ms (λ xs. g (x ∷ xs)))
+      (λ x hx. sum_ext n ms (λ xs. f (x ∷ xs)) (λ xs. g (x ∷ xs))
+        (λ xs hs. same (x ∷ xs) (hx, hs)))
+
+sum_linear : (n : ℕ) (ms : List ℕ) → Linear (sumRows n ms)
+sum_linear n [] = unit_linear []
+sum_linear n (m ∷ ms) =
+    bind_linear (stateSum n) (λ x. map (λ xs. x ∷ xs) (sumRows n ms))
+      (pair_space n).linear
+      (λ x. map_linear (λ xs. x ∷ xs) (sumRows n ms) (sum_linear n ms))
+
+pub sum_scale : (n : ℕ) (ms : List ℕ) → Scale (sumRows n ms)
+sum_scale n ms = (sum_linear n ms).2
+
+state_pos : (n : ℕ) (f : Pair → ℕ)
+    → ((x : Pair) → good n x → 0 < f x) → 0 < stateSum n f
+state_pos zero f h = h ([], []) (refl, refl)
+state_pos (suc n) f h =
+    state_pos n (four f) λ x hx.
+      omega (h (extend x false false) (grind lengths, grind lengths))
+
+pub sum_pos : (n : ℕ) (ms : List ℕ) (f : Rows → ℕ)
+    → ((xs : Rows) → shape n ms xs → 0 < f xs) → 0 < sumRows n ms f
+sum_pos n [] f h = h [] tt
+sum_pos n (m ∷ ms) f h =
+    state_pos n (λ x. sumRows n ms (λ xs. f (x ∷ xs))) λ x hx.
+      sum_pos n ms (λ xs. f (x ∷ xs)) (λ xs hs. h (x ∷ xs) (hx, hs))
+
+-- A call changes only the two selected rows. Moving past an index
+-- saves the head, runs on the tail and restores that head in every output.
+abbrev pub call : Family → ℕ → ℕ → List ℕ → ℕ → Sampler Rows
+call act s k [] i ys h = 0
+call act s k (a ∷ []) zero ys h = 0
+call act s k (a ∷ b ∷ ms) zero [] h = 0
+call act s k (a ∷ b ∷ ms) zero (x ∷ []) h = 0
+call act s k (a ∷ b ∷ ms) zero (x ∷ y ∷ ys) h =
+    act s k a b (x, y) (λ z. h (z.0 ∷ z.1 ∷ ys))
+call act s k (m ∷ ms) (suc i) [] h = 0
+call act s k (m ∷ ms) (suc i) (x ∷ xs) h =
+    call act s k ms i xs (λ zs. h (x ∷ zs))
+
+abbrev pub sample_rows : Family → List ℕ → List Move → Sampler Rows
+sample_rows act ms [] x = unit x
+sample_rows act ms (t ∷ ts) x = bind (call act t.1 t.2 ms t.0 x) (sample_rows act ms ts)
+
+-- Interchange the selected block with its untouched suffix, one row
+-- at a time. The input mass is arbitrary, including correlated rows.
+block_commute : (n : ℕ) (t : Sum Rows) → Linear t → Commute (allBlocks n) t
+block_commute n t lin h =
+    stateExt n (λ x. stateSum n (λ y. t (h (x, y))))
+      (λ x. t (λ zs. stateSum n (λ y. h (x, y) zs)))
+      (λ x hx. commute n t lin.1 lin.0 (λ y. h (x, y)))
+    ∙ commute n t lin.1 lin.0 (λ x zs. stateSum n (λ y. h (x, y) zs))
+
+head_dual : (n : ℕ) (t : Sum Rows) (k : Sampler Block) (p : Transfer Block)
+    → Linear t → Dual (allBlocks n) k p → (f h : Rows → ℕ)
+    → allBlocks n (λ x. t (λ ys. f (x.0 ∷ x.1 ∷ ys) * k x (λ z. h (z.0 ∷ z.1 ∷ ys))))
+      ≡ allBlocks n (λ z. t (λ ys. p (λ x. f (x.0 ∷ x.1 ∷ ys)) z * h (z.0 ∷ z.1 ∷ ys)))
+head_dual n t k p lin dual f h =
+    let a : Block → Rows → ℕ = λ x ys. f (x.0 ∷ x.1 ∷ ys) * k x (λ z. h (z.0 ∷ z.1 ∷ ys)) in
+    let b : Block → Rows → ℕ = λ z ys. p (λ x. f (x.0 ∷ x.1 ∷ ys)) z * h (z.0 ∷ z.1 ∷ ys) in
+    block_commute n t lin a
+    ∙ lin.0 (λ ys. allBlocks n (λ x. a x ys)) (λ ys. allBlocks n (λ z. b z ys))
+        (λ ys. dual (λ x. f (x.0 ∷ x.1 ∷ ys)) (λ z. h (z.0 ∷ z.1 ∷ ys)))
+    ∙ sym (block_commute n t lin b)
+
+call_dual : (j : List ℤ) (w n s k : ℕ) (ms : List ℕ) (i : ℕ) (act : Family)
+    → Sound j w n act → s < n → 0 < k → k ≤ 3 → adjacent ms i
+    → Dual (sumRows n ms) (call act s k ms i) (hop j w n s k ms i)
+call_dual j w n s k [] i act sound root lo hi ok f h = absurd ok
+call_dual j w n s k (a ∷ []) zero act sound root lo hi ok f h = absurd ok
+call_dual j w n s k (a ∷ b ∷ ms) zero act sound root lo hi ok f h =
+    head_dual n (sumRows n ms) (act s k a b)
+      (run n (sweep_pair j w n s k a) (sweep_pair j w n s k b) [ swap_tapes j w n a b ])
+      (sum_linear n ms) (sound s k a b root lo hi ok.0 ok.1 ok.2) f h
+call_dual j w n s k (m ∷ ms) (suc i) act sound root lo hi ok f h =
+    stateExt n
+      (λ x. sumRows n ms (λ xs. f (x ∷ xs) * call act s k ms i xs (λ zs. h (x ∷ zs))))
+      (λ x. sumRows n ms (λ ys. hop j w n s k ms i (λ xs. f (x ∷ xs)) ys * h (x ∷ ys)))
+      (λ x hx. call_dual j w n s k ms i act sound root lo hi ok
+        (λ xs. f (x ∷ xs)) (λ ys. h (x ∷ ys)))
+
+pub schedule_dual : (j : List ℤ) (w n : ℕ) (ms : List ℕ) (ts : List Move) (act : Family)
+    → Sound j w n act → allowed n ms ts
+    → Dual (sumRows n ms) (sample_rows act ms ts) (chain j w n ms ts)
+schedule_dual j w n ms [] act sound ok f h = refl
+schedule_dual j w n ms (t ∷ ts) act sound ok f h =
+    compose (sumRows n ms) (call act t.1 t.2 ms t.0) (sample_rows act ms ts)
+      (hop j w n t.1 t.2 ms t.0) (chain j w n ms ts)
+      (call_dual j w n t.1 t.2 ms t.0 act sound ok.1 ok.2 ok.3 ok.0)
+      (schedule_dual j w n ms ts act sound ok.4) f h

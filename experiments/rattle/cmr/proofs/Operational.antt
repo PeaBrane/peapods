@@ -1,0 +1,149 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌
+from Rattle.cmr.crate.proofs.Colour use
+    Pair, good, indicator, indicatorPoint, point, stateExt, statePoint, stateSum
+from Probability.Markov use Step, evolve, push
+from Probability.Uniform use tape_linear, tapes
+from Rattle.cmr.crate.proofs.Ensemble use Block, Schedule, run, transpose
+from Rattle.cmr.crate.proofs.Execution use
+    assign, cluster_tapes, outcome, prepend, site_move, site_tapes, swap_tapes, sweep_pair
+from Probability.Finite use
+    Dual, Sampler, Sum, Transfer, bind, compose, map,
+    parallel, parallel_dual, sampling, tensor
+from Rattle.cmr.crate.proofs.Fubini use allBlocks, commute, pair_space, transpose_sum
+from Rattle.cmr.crate.proofs.Kernels use Q
+from Rattle.cmr.crate.proofs.Matrix use local_law, matrix, walk
+from Rattle.cmr.crate.proofs.Realize use assign_good, paint_event, paint_pair, paint_good, site_good
+from Rattle.cmr.crate.proofs.Trace use local
+from Rattle.cmr.specs use CycleInput, RowTapes
+from RattleIntegers.Integer use ℤ
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub evaluate_point : (n : ℕ) (x : Pair) (h : Pair → ℕ) → good n x
+    → stateSum n (λ y. h y * indicator n x y) ≡ h x
+evaluate_point n x h hx =
+    stateExt n (λ y. h y * indicator n x y) (λ y. h y * point n x y)
+      (λ y hy. ap (λ v. h y * v) (indicatorPoint n x y hx hy))
+    ∙ statePoint n x h hx
+
+-- One proof for site updates, cluster search and replica exchanges.
+pub sample_pair : (n d len : ℕ) (step : Step Pair) (act : Pair → List ℕ → Pair)
+    → ((x : Pair) (u : List ℕ) → good n x → good n (act x u))
+    → ((x y : Pair) → good n x → good n y
+        → tapes d len (λ t. indicator n (act x t) y) ≡ step.1 x y)
+    → Dual (stateSum n) (λ x. map (act x) (tapes d len)) (push (stateSum n) step)
+sample_pair n d len step act closed count =
+    let lin = tape_linear d len in
+    sampling (good n) (stateSum n) (tapes d len) act (indicator n) step.1
+      (pair_space n) lin (commute n (tapes d len) lin.1 lin.0)
+      (evaluate_point n) closed count
+
+-- The continuation runs the rest of the row. The induction adds one site
+-- at the end of the supplied prefix, immediately before that continuation.
+pub sweep_dual : (j : List ℤ) (w n m : ℕ) (b : Bool) (i : ℕ) (ts : Schedule)
+    (rest : Sampler Pair) → Dual (stateSum n) rest (evolve (stateSum n) ts)
+    → Dual (stateSum n) (λ x. bind (walk j w n m b i x) rest)
+        (evolve (stateSum n) (prepend j w n m b i ts))
+sweep_dual j w n m b zero ts rest h = h
+sweep_dual j w n m b (suc i) ts rest h =
+    let t = site_tapes j w n m b i in
+    let k : Sampler Pair = λ x. map (site_move j w n m b i x) (tapes Q 4) in
+    let site = sample_pair n Q 4 t (site_move j w n m b i) (site_good j w n m b i)
+                 (λ x y hx hy. refl) in
+    sweep_dual j w n m b i (t ∷ ts) (λ x. bind (k x) rest)
+      (compose (stateSum n) k rest (push (stateSum n) t) (evolve (stateSum n) ts) site h)
+
+abbrev pub RowInput : Type 0
+RowInput = RowTapes
+
+abbrev pub row_inputs : ℕ → Sum RowInput
+row_inputs n u = matrix n (λ a. matrix n (λ b. tapes (Q * Q) (2 * n) (λ e. u (a, b, e))))
+
+abbrev pub perform_row : List ℤ → ℕ → ℕ → ℕ → ℕ → ℕ → Pair → RowInput → Pair
+perform_row j w n s k m x t = paint_pair j w n s k m (local j w n m t.0 t.1 x) t.2
+
+abbrev pub row_op : List ℤ → ℕ → ℕ → ℕ → ℕ → ℕ → Sampler Pair
+row_op j w n s k m x = map (perform_row j w n s k m x) (row_inputs n)
+
+pub row_dual : (j : List ℤ) (w n s k m : ℕ)
+    → Dual (stateSum n) (row_op j w n s k m) (evolve (stateSum n) (sweep_pair j w n s k m))
+row_dual j w n s k m f h =
+    let ts = [ cluster_tapes j w n s k m ] in
+    let raw = tapes (Q * Q) (2 * n) in
+    let c : Sampler Pair = λ x. map (paint_pair j w n s k m x) raw in
+    let cl : Dual (stateSum n) c (evolve (stateSum n) ts) =
+          sample_pair n (Q * Q) (2 * n) (cluster_tapes j w n s k m) (paint_pair j w n s k m)
+            (λ x e hx. paint_good j w n s k m x e)
+            (λ x y hx hy. (tape_linear (Q * Q) (2 * n)).0
+              (λ e. indicator n (paint_pair j w n s k m x e) y)
+              (outcome j w n s k m x y) (λ e. sym (paint_event j w n s k m x e y hy))) in
+    let r : Sampler Pair = λ x. bind (walk j w n m true n x) c in
+    let both = sweep_dual j w n m false n (prepend j w n m true n ts) r
+                 (sweep_dual j w n m true n ts c cl) in
+    stateExt n (λ x. f x * row_op j w n s k m x h)
+      (λ x. f x * bind (walk j w n m false n x) r h)
+      (λ x hx. ap (λ v. f x * v) (local_law j w n m x (λ z. c z h)))
+    ∙ both f h
+
+abbrev pub swap_op : List ℤ → ℕ → ℕ → ℕ → ℕ → Sampler Pair
+swap_op j w n a b x = map (assign j w n a x) (tapes b (2 * n))
+
+pub swap_dual : (j : List ℤ) (w n a b : ℕ)
+    → Dual (stateSum n) (swap_op j w n a b) (evolve (stateSum n) [ swap_tapes j w n a b ])
+swap_dual j w n a b =
+    sample_pair n b (2 * n) (swap_tapes j w n a b) (assign j w n a)
+      (assign_good j w n a) (λ x y hx hy. refl)
+
+-- Change coordinates from rows to columns for the two exchanges,
+-- then restore row order. Transpose is its own inverse.
+pub columns_dual : (n : ℕ) (op : Sampler Block) (p : Transfer Block)
+    → Dual (allBlocks n) op p
+    → Dual (allBlocks n) (λ x. map transpose (op (transpose x)))
+        (λ f y. p (λ z. f (transpose z)) (transpose y))
+columns_dual n op p dual f h =
+    sym (transpose_sum n (λ x. f x * op (transpose x) (λ y. h (transpose y))))
+    ∙ dual (λ z. f (transpose z)) (λ z. h (transpose z))
+    ∙ transpose_sum n (λ z. p (λ t. f (transpose t)) (transpose z) * h z)
+
+-- Arguments are grouped by the cold row, hot row, then the two columns.
+abbrev pub Input : Type 0
+Input = CycleInput
+
+abbrev pub inputs : ℕ → ℕ → Sum Input
+inputs n b h =
+    row_inputs n (λ cold. row_inputs n (λ hot.
+      tapes b (2 * n) (λ ac. tapes b (2 * n) (λ bd. h (cold, hot, ac, bd)))))
+
+abbrev pub rows : List ℤ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Block → Input → Block
+rows j w n s k a b x t =
+    (perform_row j w n s k a x.0 t.0, perform_row j w n s k b x.1 t.1)
+
+abbrev pub columns : List ℤ → ℕ → ℕ → ℕ → Block → Input → Block
+columns j w n a z t =
+    transpose (assign j w n a (transpose z).0 t.2, assign j w n a (transpose z).1 t.3)
+
+abbrev pub execute : List ℤ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Block → Input → Block
+execute j w n s k a b x t = columns j w n a (rows j w n s k a b x t) t
+
+abbrev pub transfer : List ℤ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Transfer Block
+transfer j w n s k a b =
+    run n (sweep_pair j w n s k a) (sweep_pair j w n s k b) [ swap_tapes j w n a b ]
+
+pub block_dual : (j : List ℤ) (w n s k a b : ℕ)
+    → Dual (allBlocks n) (λ x. map (execute j w n s k a b x) (inputs n b)) (transfer j w n s k a b)
+block_dual j w n s k a b =
+    let l = row_op j w n s k a in
+    let r = row_op j w n s k b in
+    let t = swap_op j w n a b in
+    let p = evolve (stateSum n) (sweep_pair j w n s k a) in
+    let q = evolve (stateSum n) (sweep_pair j w n s k b) in
+    let pt = evolve (stateSum n) [ swap_tapes j w n a b ] in
+    let row_law = parallel_dual (pair_space n) l r p q
+          (row_dual j w n s k a) (row_dual j w n s k b) in
+    let swap_law = parallel_dual (pair_space n) t t pt pt
+          (swap_dual j w n a b) (swap_dual j w n a b) in
+    compose (allBlocks n) (parallel l r)
+      (λ x. map transpose (parallel t t (transpose x))) (tensor p q)
+      (λ f y. tensor pt pt (λ z. f (transpose z)) (transpose y))
+      row_law (columns_dual n (parallel t t) (tensor pt pt) swap_law)

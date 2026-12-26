@@ -11,8 +11,20 @@ import tempfile
 import time
 from pathlib import Path
 
+PROBABILITY = "edd1553c5fbb3a84bcd29966bc3c0fd760399da8"
 
-def build(target, *, reject_at=None, proof_error=False):
+
+def fetch_probability():
+    dep = Path("pilot/probability")
+    url = "https://github.com/PeaBrane/antt-probability.git"
+    subprocess.run(["git", "init", "-q", dep], check=True)
+    git = ["git", "-C", dep]
+    subprocess.run([*git, "fetch", "--depth=1", url, PROBABILITY], check=True)
+    subprocess.run([*git, "checkout", "-q", "--detach", PROBABILITY], check=True)
+    print("Probability", PROBABILITY, flush=True)
+
+
+def build(target, *, reject_at=None, proof_error=None):
     start = time.monotonic()
     result = subprocess.run(
         [
@@ -25,6 +37,7 @@ def build(target, *, reject_at=None, proof_error=False):
             "--spawn_strategy=local",
             "--noshow_progress",
             "--nokeep_going",
+            r"--remote_download_regex=.*\.verdict$",
             target,
         ],
         capture_output=reject_at is not None,
@@ -39,12 +52,13 @@ def build(target, *, reject_at=None, proof_error=False):
             if line.strip().startswith("goal ")
         ]
         if proof_error:
-            # A hand-written proof fails at its source line rather than at
-            # an automatically generated goal. Require a tactic failure there.
+            # A hand-written proof can fail before a generated goal appears.
+            # Match both the diagnostic and the source line in its own block.
+            proof_file, diagnostic = proof_error
             goals = [
                 line.strip()
                 for block in log.split("error: ")[1:]
-                if "grind" in block.splitlines()[0] and "/proofs/Lib.antt:" in block
+                if diagnostic in block.splitlines()[0] and f"/{proof_file}:" in block
                 for line in block.splitlines()
                 if re.match(r"^\s*\d+ \|", line)
             ]
@@ -157,8 +171,11 @@ def checked_wolff():
         "wolff",
         "wolff",
         controls,
-        spec_cases={"wrong_draw_count"},
-        proof_cases={"duplicate_discovery", "wrong_draw_count"},
+        sources={"wrong_draw_count": "specs/Lib.antt"},
+        proof_errors={
+            "duplicate_discovery": ("proofs/Lib.antt", "grind"),
+            "wrong_draw_count": ("proofs/Lib.antt", "grind"),
+        },
     )
 
 
@@ -196,36 +213,60 @@ def checked_cmr():
             "let red = cond (eqb t 1) p 0",
             "closed_factor d p r t bp br relation",
         ),
+        "shared_bond_tape": (
+            "qb, qr, k, cd, ba",
+            "qb, qr, k, ab, ba",
+            "returns-clause-execution",
+        ),
+        "wrong_swap_energy": (
+            "let v = defects(w, n, b, bonds);",
+            "let v = defects(w, n, a, bonds);",
+            "returns-clause-assignment",
+        ),
+        "shared_swap_tape": (
+            "h (cold, hot, ac, bd)",
+            "h (cold, hot, ac, ac)",
+            "compose (allBlocks n) (parallel l r)",
+        ),
     }
     return checked_program(
         "cmr",
         "cmr",
         controls,
-        spec_cases={"wrong_red_measure"},
-        proof_cases={"wrong_red_measure"},
+        sources={
+            "wrong_red_measure": "specs/Lib.antt",
+            "shared_swap_tape": "proofs/Operational.antt",
+        },
+        proof_errors={
+            "wrong_red_measure": ("proofs/Lib.antt", "grind"),
+            "shared_swap_tape": ("proofs/Operational.antt", "two types first differ"),
+        },
     )
 
 
-def checked_program(package, name, controls, *, spec_cases=(), proof_cases=()):
+def checked_program(package, name, controls, *, sources=None, proof_errors=None):
     target = f"//pilot/{package}:{name}"
     elapsed = build(target)
     binary = Path("bazel-bin/pilot") / package / name
+    if (
+        package == "cmr"
+        and binary.read_bytes() != binary.with_suffix(".verdict").read_bytes()
+    ):
+        raise RuntimeError("CMR executable differs from the checked verdict")
     subprocess.run([binary], check=True, timeout=15)
     digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+    sources = sources or {}
+    proof_errors = proof_errors or {}
     rejected = {}
     for case, (old, new, goal) in controls.items():
-        src = (
-            Path("pilot")
-            / package
-            / ("specs/Lib.antt" if case in spec_cases else "src/main.rt")
-        )
+        src = Path("pilot") / package / sources.get(case, "src/main.rt")
         source = src.read_text()
         if source.count(old) != 1:
             raise RuntimeError(f"Expected one mutation site for {case}")
         try:
             src.write_text(source.replace(old, new))
             print("Checking", case, flush=True)
-            build(target, reject_at=goal, proof_error=case in proof_cases)
+            build(target, reject_at=goal, proof_error=proof_errors.get(case))
             rejected[case] = goal.strip()
         finally:
             src.write_text(source)
@@ -413,7 +454,8 @@ def main(mode):
     if mode == "wolff":
         return checked_wolff()
     if mode == "cmr":
-        return checked_cmr()
+        fetch_probability()
+        return {"probability_revision": PROBABILITY, **checked_cmr()}
     return compare(mode)
 
 

@@ -1,0 +1,146 @@
+from RattleGenerated.Prelude use inl, inr, ◌⊎◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.cmr.specs use
+    Edges, active, closed, component, dest, exact, lattice_edges, legal, live, qclosed, retains,
+    slot, slot_mask, tape_colour, tip
+from RattleIntegers.Integer use ℤ
+from native.Bool use eqb, ltb
+from native.List use get_or
+from native.Nat use add-mod_right, mod-add-mod, mod-eq_of_lt, mod-le, mod-lt
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Forward and reverse slot calculations adapted from ../wolff/proofs/Lib.antt.
+pub wrap : (k w : ℕ) → 3 ≤ w → (k + 1) % w ≡ cond (eqb (k % w + 1) w) 0 (k % w + 1)
+wrap k w big =
+    let bound = mod-lt k {m = w} omega in
+    rw (← mod-add-mod k w 1) (grind (mod-eq_of_lt, add-mod_right))
+
+pub inverse : (i j w n : ℕ) → 3 ≤ w → dest w n i 2 ≡ j → dest w n j 3 ≡ i
+inverse i j w n big step =
+    let next = wrap i w big in
+    let plus = add-mod_right j w in let rem = mod-le i w in let bd = mod-lt i {m = w} omega in grind
+
+pub endpoints : (w n k : ℕ)
+    → 3 ≤ w
+    → w + w + w ≤ n
+    → n % w ≡ 0
+    → k < 2 * n
+    → (tip w n k < n) × (dest w n (tip w n k) (2 * (k % 2) + 1) ≡ k / 2)
+endpoints w n k big rows rect ok =
+    let i = k / 2 in
+    let plus = wrap i w big in
+    let rem = mod-le i w in (grind, grind (inverse i (tip w n k) w n big))
+
+-- Both orientations of edge k look up slot k. Closure in both
+-- directions rules out an active bond crossing the cluster boundary.
+pub no_cut : (a : List Bool) (w n seed : ℕ) (m : List ℕ) (k : ℕ)
+    → 3 ≤ w
+    → w + w + w ≤ n
+    → n % w ≡ 0
+    → k < 2 * n
+    → component a w n seed m
+    → get_or a k false ≡ true
+    → live m (k / 2) ≡ live m (tip w n k)
+no_cut a w n seed m k big rows rect ok cluster edge =
+    let x = k / 2 in
+    let y = tip w n k in
+    let d = 2 * (k % 2) in
+    let ends = endpoints w n k big rows rect ok in
+    let go = cluster.0.1 x d omega omega in
+    let back = cluster.0.1 y (d + 1) ends.0 omega in
+    let f : slot w n x d ≡ k = grind in let b : slot w n y (d + 1) ≡ k = grind in grind_qf
+
+-- Walking left and then right returns to the same site, even across a row seam.
+pub east_back : (i w n : ℕ) → 3 ≤ w → dest w n (dest w n i 3) 2 ≡ i
+east_back i w n big =
+    let j = dest w n i 3 in
+    let rem = mod-le i w in
+    let plus = wrap j w big in
+    let x : (j + 1) % w ≡ i % w = grind (add-mod_right i w) in grind
+
+-- A cut of the canonical edge list also closes every directed queue step.
+pub at_edge : (grey : Bool) (bonds : List ℤ) (w n : ℕ) (c : ℕ → ℕ) (k : ℕ) (f : ℕ → Bool)
+    → closed Bool grey (lattice_edges bonds w n c k) f
+    → (z : ℕ) → z < k → active grey (c z) ≡ true → f (z / 2) ≡ f (tip w n z)
+at_edge grey bonds w n c zero f cut z hz on = absurd omega
+at_edge grey bonds w n c (suc k) f cut z hz on =
+    let split : (z ≡ k) ⊎ (z < k) = omega in
+    elim split [
+      | inl last ↦ rw last (cut.0 (rw (← last) on))
+      | inr earlier ↦ at_edge grey bonds w n c k f cut.1 z earlier on
+    ]
+
+pub step_closed : (w n i d : ℕ) (a : List Bool) (f : ℕ → Bool)
+    → 3 ≤ w → w + w + w ≤ n → n % w ≡ 0 → i < n → d < 4
+    → ((z : ℕ) → z < 2 * n → get_or a z false ≡ true → f (z / 2) ≡ f (tip w n z))
+    → f i ≡ true → get_or a (slot w n i d) false ≡ true → f (dest w n i d) ≡ true
+step_closed w n i d a f big rows rect hi hd cut seen on =
+    let z = slot w n i d in
+    let bound : z < 2 * n = grind (mod-le i w, wrap i w big) in
+    let same = cut z bound on in
+    let back = east_back i w n big in
+    let up : dest w n (dest w n i 1) 0 ≡ i = grind in
+    let parity : (d % 2 ≡ 0) ⊎ (d % 2 ≡ 1) = omega in
+    elim parity [
+      | inl even ↦
+          let start : z / 2 ≡ i = grind in
+          let end : tip w n z ≡ dest w n i d = grind in grind_qf
+      | inr odd ↦
+          let start : z / 2 ≡ dest w n i d = grind in
+          let end : tip w n z ≡ i = grind in grind_qf
+    ]
+
+-- Conversely the queue closure is a cut, since every edge can be visited
+-- in either orientation and both tests use the same slot.
+pub queue_cut : (grey : Bool) (bonds : List ℤ) (w n seed : ℕ) (c : ℕ → ℕ)
+    (a : List Bool) (m : List ℕ) (k : ℕ)
+    → 3 ≤ w → w + w + w ≤ n → n % w ≡ 0 → k ≤ 2 * n
+    → slot_mask grey a c (2 * n)
+    → component a w n seed m
+    → closed Bool grey (lattice_edges bonds w n c k) (live m)
+queue_cut grey bonds w n seed c a m zero big rows rect ok mask comp = refl
+queue_cut grey bonds w n seed c a m (suc k) big rows rect ok mask comp =
+    (λ on. no_cut a w n seed m k big rows rect omega comp (mask k omega ∙ on),
+      queue_cut grey bonds w n seed c a m k big rows rect omega mask comp)
+
+pub queue_exact : (grey : Bool) (bonds : List ℤ) (w n seed : ℕ) (c : ℕ → ℕ)
+    (a : List Bool) (m : List ℕ)
+    → 3 ≤ w → w + w + w ≤ n → n % w ≡ 0
+    → slot_mask grey a c (2 * n)
+    → component a w n seed m
+    → exact grey n seed (lattice_edges bonds w n c (2 * n)) m
+queue_exact grey bonds w n seed c a m big rows rect mask comp =
+    (comp.0.0,
+      queue_cut grey bonds w n seed c a m (2 * n) big rows rect omega mask comp,
+      λ f root cut i hi seen.
+        let edge = at_edge grey bonds w n c (2 * n) f cut in
+        let step : qclosed a w n seed f =
+          (root, λ j d hj hd.
+            step_closed w n j d a f big rows rect hj hd
+              (λ z hz on. edge z hz (sym (mask z hz) ∙ on))) in
+        comp.1 f step i hi grind_qf)
+
+pub subset_cut : (es : Edges) (f : ℕ → Bool)
+    → closed Bool true es f → closed Bool false es f
+subset_cut [] f cut = refl
+subset_cut (e ∷ es) f cut = (λ on. cut.0 grind_qf, subset_cut es f cut.1)
+
+pub queue_nested : (n seed : ℕ) (es : Edges) (m g : List ℕ)
+    → exact false n seed es m → exact true n seed es g → retains m g n
+queue_nested n seed es m g first second i hi h =
+    let included = first.2 (live g) second.0 (subset_cut es (live g) second.1) i hi grind_qf in
+    grind_qf
+
+pub queue_legal : (bonds : List ℤ) (w n : ℕ) (c : ℕ → ℕ) (m g : List ℕ) (k : ℕ)
+    → 3 ≤ w → w + w + w ≤ n → n % w ≡ 0 → k ≤ 2 * n
+    → ((z : ℕ) → c z ≤ 2)
+    → closed Bool false (lattice_edges bonds w n c k) (live m)
+    → closed Bool true (lattice_edges bonds w n c k) (live g)
+    → legal m g n (lattice_edges bonds w n c k)
+queue_legal bonds w n c m g zero big rows rect ok levels first second = refl
+queue_legal bonds w n c m g (suc k) big rows rect ok levels first second =
+    (omega, (endpoints w n k big rows rect omega).0,
+      (levels k, λ blue. first.0 grind_qf, λ active_bond. second.0 grind_qf),
+      queue_legal bonds w n c m g k big rows rect omega levels first.1 second.1)

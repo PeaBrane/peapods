@@ -1,0 +1,95 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from Rattle.cmr.crate.proofs.Colour use Pair, good, indicator
+from Rattle.cmr.crate.proofs.Delta use flip
+from Rattle.cmr.crate.proofs.Ensemble use Block, transpose
+from Rattle.cmr.crate.proofs.Execution use assign, outcome, queue_outcome, sites, site_move
+from Rattle.cmr.crate.proofs.Kernels use Board, swap
+from Rattle.cmr.specs use row_result, site_accept, swap_accept, swap_slots, sweep
+from RattleIntegers.Integer use ℤ
+from native.List use get_or
+from std.Bool use Bool, cond, false, true
+from std.List use List, []
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+abbrev pub Tape : Type 0
+Tape = List (List ℕ)
+
+-- Evaluate the same elementary visits as site_tapes on one supplied tape.
+abbrev pub feed : List ℤ → ℕ → ℕ → ℕ → Bool → Tape → ℕ → (Pair → Pair) → Pair → Pair
+feed j w n m b t = sites (λ i next x. next (site_move j w n m b i x (get_or t i [])))
+
+pub left : (a b c : List Bool) (test : Bool)
+    → cond {A = Pair} test (a, c) (b, c) ≡ (cond test a b, c)
+left a b c false = refl
+left a b c true = refl
+
+pub right : (a b c : List Bool) (test : Bool)
+    → cond {A = Pair} test (c, a) (c, b) ≡ (c, cond test a b)
+right a b c false = refl
+right a b c true = refl
+
+pub first : (j : List ℤ) (w n m : ℕ) (t : Tape) (i : ℕ) (f : Pair → Pair) (x : Pair)
+    → feed j w n m false t i f x ≡ f (sweep x.0 j t w n m i, x.1)
+first j w n m t zero f x = refl
+first j w n m t (suc i) f x =
+    let a = sweep x.0 j t w n m i in
+    let u = get_or t i [] in
+    first j w n m t i (λ z. f (site_move j w n m false i z u)) x
+    ∙ ap f (left (flip a i) a x.1 (site_accept a j u w n m i))
+
+pub second : (j : List ℤ) (w n m : ℕ) (t : Tape) (i : ℕ) (f : Pair → Pair) (x : Pair)
+    → feed j w n m true t i f x ≡ f (x.0, sweep x.1 j t w n m i)
+second j w n m t zero f x = refl
+second j w n m t (suc i) f x =
+    let a = sweep x.1 j t w n m i in
+    let u = get_or t i [] in
+    second j w n m t i (λ z. f (site_move j w n m true i z u)) x
+    ∙ ap f (right (flip a i) a x.0 (site_accept a j u w n m i))
+
+abbrev pub local : List ℤ → ℕ → ℕ → ℕ → Tape → Tape → Pair → Pair
+local j w n m ta tb =
+    feed j w n m false ta n (feed j w n m true tb n (λ x. x))
+
+-- Every pair returned by the two sweeps and BFS has the same point mass
+-- as the counted execution. This includes cancellations inside blue.
+pub row_trace : (j : List ℤ) (w n s k m : ℕ) (x z : Pair) (ta tb : Tape) (e u g : List ℕ)
+    → Board w n → s < n → good n z
+    → row_result w n j m s k x.0 x.1 ta tb e u g z.0 z.1
+    → (y : Pair) → good n y
+    → outcome j w n s k m (local j w n m ta tb x) y e ≡ indicator n z y
+row_trace j w n s k m x z ta tb e u g board root hz result y hy =
+    let a = sweep x.0 j ta w n m n in
+    let b = sweep x.1 j tb w n m n in
+    let same : local j w n m ta tb x ≡ (a, b) =
+          first j w n m ta n (feed j w n m true tb n (λ p. p)) x
+          ∙ second j w n m tb n (λ p. p) (a, x.1) in
+    ap (λ p. outcome j w n s k m p y e) same
+    ∙ queue_outcome j w n s k m (a, b) z y e u g board root hz hy result.0 result.1 result.2
+
+abbrev pub slot : Block → ℕ → List Bool
+slot z zero = z.0.0
+slot z (suc zero) = z.0.1
+slot z (suc (suc zero)) = z.1.0
+slot z (suc (suc (suc i))) = z.1.1
+
+abbrev pub read_pair : Block → ℕ × ℕ → Pair
+read_pair z ids = (slot z ids.0, slot z ids.1)
+
+pub decode : (z : Block) (l r : ℕ) (test : Bool)
+    → read_pair z (cond test (r, l) (l, r))
+      ≡ cond test (swap (read_pair z (l, r))) (read_pair z (l, r))
+decode z l r false = refl
+decode z l r true = refl
+
+-- The arrays stay put. Decode the two returned columns back to rows.
+pub exchange_trace : (j : List ℤ) (w n a : ℕ) (z : Block) (ac bd : List ℕ)
+    (ids : (ℕ × ℕ) × (ℕ × ℕ))
+    → ids.0 ≡ swap_slots z.0.0 z.1.0 j ac w n a 0 2
+    → ids.1 ≡ swap_slots z.0.1 z.1.1 j bd w n a 1 3
+    → transpose (read_pair z ids.0, read_pair z ids.1)
+      ≡ transpose (assign j w n a (transpose z).0 ac, assign j w n a (transpose z).1 bd)
+exchange_trace j w n a z ac bd ids one two =
+    let p = swap_accept z.0.0 z.1.0 j ac w n a in
+    let q = swap_accept z.0.1 z.1.1 j bd w n a in
+    ap (λ x. transpose (x, read_pair z ids.1)) (ap (read_pair z) one ∙ decode z 0 2 p)
+    ∙ ap (λ x. transpose (assign j w n a (transpose z).0 ac, x)) (ap (read_pair z) two ∙ decode z 1 3 q)
