@@ -1111,6 +1111,63 @@ mod tests {
         }
     }
 
+    #[test]
+    fn cmr_snapshots_preserve_blue_components_and_join_red_bridges() {
+        let lattice = Lattice::new(vec![2, 3]);
+        // At T = 0.01 both unit-bond probabilities round to one.
+        let mut couplings = [0.0; 12];
+        couplings[1] = -1.0; // 0 -> 1 unsatisfied in both replicas
+        couplings[5] = 1.0; // 2 -> 0 blue across the seam
+        couplings[9] = -1.0; // 4 -> 5 blue
+        couplings[10] = 1.0; // 5 -> 2 red, joining the two blue pairs
+
+        for mode in [ClusterMode::Sw, ClusterMode::Wolff] {
+            let mut spins = [1, 1, 1, 1, 1, -1, 1, 1, 1, 1, -1, 1];
+            let mut grey = [Vec::new()];
+            let mut blue = [Vec::new()];
+            overlap_update(
+                &lattice,
+                &mut spins,
+                &couplings,
+                &[0.01],
+                &[0, 1],
+                2,
+                1,
+                &[true],
+                &mut [Xoshiro256StarStar::seed_from_u64(1)],
+                &OverlapClusterBuildMode::Cmr,
+                mode,
+                ClusterAction::Update,
+                None,
+                None,
+                None,
+                true,
+                Some(&mut grey),
+                Some(&mut blue),
+                None,
+                None,
+                None,
+            );
+
+            // Compare membership, independent of which site became the root.
+            for (phase, ids, expected) in [
+                ("blue", &blue[0], [0, 1, 0, 3, 4, 4]),
+                ("grey", &grey[0], [0, 1, 0, 3, 0, 0]),
+            ] {
+                assert_eq!(ids.len(), expected.len(), "{mode:?} {phase}");
+                for i in 0..ids.len() {
+                    for j in 0..i {
+                        assert_eq!(
+                            ids[i] == ids[j],
+                            expected[i] == expected[j],
+                            "{mode:?} {phase} sites {i} and {j}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     /// With identical replicas no site is active, so the Wolff seed search fails and
     /// the move has no cluster; the statistics must still be written, and empty.
     #[test]
