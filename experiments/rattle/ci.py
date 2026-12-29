@@ -57,7 +57,6 @@ def build_kernels(tmp, cache=None):
 
     with chdir(workspace):
         Path("pilot").mkdir()
-        driver.fetch_probability()
         for name in ("BUILD.bazel", "kernel.rs", "baseline.rs"):
             shutil.copyfile(HERE / name, Path("pilot") / name)
         programs = {
@@ -66,6 +65,7 @@ def build_kernels(tmp, cache=None):
             "wolff": "wolff",
             "cmr": "cmr",
         }
+        driver.fetch_libraries(*programs)
         for package in programs:
             for src in (HERE / package).rglob("*"):
                 if src.suffix in {".rt", ".antt", ".bazel"}:

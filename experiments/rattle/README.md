@@ -2,9 +2,12 @@
 
 The [replica benchmark](upstream/README.md) runs the upstream
 `rattle-parallel` and `rattle-rand` libraries against Rayon and Peapods.
-That timing target has proofs disabled. The [CMR equilibrium proof](cmr/README.md)
-imports [AnTT Probability v0.1.0](https://github.com/PeaBrane/antt-probability/releases/tag/v0.1.0)
-and checks a separate finite model.
+That timing target has proofs disabled. The checked programs import
+[AnTT Probability v0.1.0](https://github.com/PeaBrane/antt-probability/releases/tag/v0.1.0)
+for the sweep's uniform draws and [CMR equilibrium proof](cmr/README.md),
+[AnTT Numerics](https://github.com/PeaBrane/antt-numerics) for sweep
+rounding bounds and [AnTT Traversal](https://github.com/PeaBrane/antt-traversal)
+for mark counts and queue capacity in Wolff and CMR.
 
 This experiment asks whether the sequential, unit-coupling Ising sweep can
 keep its speed and produce a smaller standalone executable on x86-64 Linux.
@@ -240,10 +243,19 @@ The final spins are written into the input buffer.
   energy and magnetization. This holds for 0 through 2³²−1 sweeps. The
   [proof](sweep/proofs/Lib.antt) covers signed arithmetic, unsigned
   wrapping and valid indexing under the documented preconditions.
-* q/65536 represents the weight exp(−2/T). The proof starts at this
-  rational value and covers integer floor rounding to a 2⁶² scale for
-  Metropolis and Gibbs. `simulate` can instead consume a native Peapods
-  table and RNG state. The proof does not identify the two table builders.
+* q/65536 represents the weight exp(−2/T). For Metropolis and Gibbs,
+  [`accepted_cutoff`](sweep/specs/Lib.antt) proves that the strict signed
+  comparison accepts exactly the floored cutoff among 2⁶² possible draws.
+  If the probability before rounding differs from a rational reference
+  by at most ε, `accepted_error` bounds the error under a uniform draw
+  by strictly less than ε + 2⁻⁶². This assumes an input error bound.
+  It gives no accuracy guarantee for Rust's `exp` or the native table
+  that `simulate` can consume.
+* For weight x/2⁶⁴ in [0, 1], `accepted_pair` proves
+  |p(uphill) − (x/2⁶⁴) p(downhill)| < 2⁻⁶² for the two acceptance
+  fractions. This allows a nonzero residual. At q = 1 and gain magnitude
+  four, `rounded_pair` shows that Metropolis accepts no uphill draws and
+  every downhill draw.
 
 The checked executable also runs five seeded Gibbs sweeps and checks every
 spin, all four final words and both pairs of observables. [The seeded
@@ -387,7 +399,10 @@ To run the workflow locally, use x86-64 Linux with AVX2, Rust 1.90.0 with
 the musl target, Python 3.11 or later, Git, curl, tar and zstd. Run the
 unit tests below followed by `.venv/bin/python -B -u experiments/rattle/ci.py`.
 The script downloads the pinned toolchain into a temporary directory and
-runs Bazel in batch mode. Set `RATTLE_BAZEL_CACHE` to a dedicated trusted
+runs Bazel in batch mode. CI and Modal use the [same commit pins](driver.py)
+for the AnTT libraries. CI fetches each dependency once under `pilot/`.
+Modal fetches only the selected program's dependencies and records their
+revisions in the JSON report. Set `RATTLE_BAZEL_CACHE` to a dedicated trusted
 directory outside the checkout to reuse build actions across local runs.
 
 ## Reproduction

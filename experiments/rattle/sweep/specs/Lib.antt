@@ -1,12 +1,17 @@
+from Numerics.Error use StrictWithin, Within
+from Numerics.Rounding use fixed, fixed_error, fixed_le, paired_error
 from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Probability.Distribution use count, uniform as uniform_words
+from Probability.Rand use threshold_exact
 from Rattle.periodic.types use Site
 from RattleIntegers.Integer use ltb_ℤ, neg_ℤ, negative_part, pos, positive_part, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌
 from native.Bool use eqb, ltb
 from native.List use get_elem?, get_or, set
+from native.Nat use add-zero
 from std.Bool use Bool, cond, false, not, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use some
-from std.Path use ◌≡◌
+from std.Path use refl, ◌≡◌, ◌∙◌
 
 abbrev pub spin : Bool → ℤ
 spin b = cond b (pos 1) (pos 0 -ℤ pos 1)
@@ -56,12 +61,15 @@ part s j i p q =
 abbrev pub field : List Bool → List ℤ → List ℤ → ℕ → ℕ → ℕ → ℤ
 field s r d w n i = part s r i (west w i) (east w i) +ℤ part s d i (north n w i) (south n w i)
 
+abbrev pub accepts : ℤ → ℤ → Bool
+accepts draw threshold = ltb_ℤ draw threshold
+
 -- Direct, immutable recurrence. Each index uses its own draw and the current state.
 abbrev pub proposal : List Bool → List ℤ → List ℤ → List ℤ → List ℤ → ℕ → ℕ → ℕ → Bool
 proposal s r d draws row w n i =
     let gain = neg_ℤ (at s i) *ℤ field s r d w n i in
     let threshold = get_or row (positive_part (pos 4 +ℤ gain)) (pos 0) in
-    let old = get_or s i false in cond (ltb_ℤ (get_or draws i (pos 0)) threshold) (not old) old
+    let old = get_or s i false in cond (accepts (get_or draws i (pos 0)) threshold) (not old) old
 
 abbrev pub run : List Bool → List ℤ → List ℤ → List ℤ → List ℤ → ℕ → ℕ → ℕ → List Bool
 run s r d draws row w n zero = s
@@ -99,8 +107,57 @@ advance state =
     ∷ ((d * 2 ^ 45 + d / 2 ^ 19) % 2 ^ 64)
     ∷ []
 
+abbrev pub numerator : ℕ → Bool → ℕ
+numerator x up = cond up x (2 ^ 64)
+
+abbrev pub denominator : ℕ → Bool → ℕ
+denominator x gibbs = cond gibbs (2 ^ 64 + x) (2 ^ 64)
+
 abbrev pub cutoff : ℕ → Bool → Bool → ℤ
-cutoff x up gibbs = pos (cond up x (2 ^ 64) * 2 ^ 62 / cond gibbs (2 ^ 64 + x) (2 ^ 64))
+cutoff x up gibbs = pos (fixed (numerator x up) (denominator x gibbs) (2 ^ 62))
+
+-- Count the signed comparison used by the sweep over an ideal uniform word.
+-- This makes no distributional assumption about the generator state.
+unfoldable pub accepted : ℤ → ℕ
+accepted k = count (uniform_words (2 ^ 62) omega) (λ i. accepts (pos i) k)
+
+signed_count : (k d : ℕ) (hd : 0 < d) → k ≤ d
+    → count (uniform_words d hd) (λ i. accepts (pos i) (pos k)) ≡ k
+signed_count k d hd hk =
+    (uniform_words d hd).linear.0 (λ i. cond (accepts (pos i) (pos k)) 1 0)
+      (λ i. cond (ltb i k) 1 0) (λ i. rw (add-zero i, add-zero k) refl)
+    ∙ threshold_exact k d hd hk
+
+bottom_positive : (x : ℕ) (gibbs : Bool) → 0 < denominator x gibbs
+bottom_positive x gibbs = grind_qf
+
+pub accepted_cutoff : (x : ℕ) (up gibbs : Bool) → x ≤ 2 ^ 64
+    → accepted (cutoff x up gibbs) ≡ positive_part (cutoff x up gibbs)
+unfolding accepted
+accepted_cutoff x up gibbs hx =
+    signed_count (positive_part (cutoff x up gibbs)) (2 ^ 62) omega
+      (fixed_le (numerator x up) (denominator x gibbs) (2 ^ 62) (bottom_positive x gibbs) grind_qf)
+
+-- For n/b within e/(b*c) of the reference m/c, the accepted fraction
+-- differs from m/c by strictly less than e/(b*c) + 1/2^62.
+pub accepted_error : (x : ℕ) (up gibbs : Bool) (m c e : ℕ)
+    → x ≤ 2 ^ 64 → 0 < c
+    → Within (numerator x up * c) (m * denominator x gibbs) e
+    → StrictWithin (accepted (cutoff x up gibbs) * denominator x gibbs * c)
+        (m * denominator x gibbs * 2 ^ 62) (e * 2 ^ 62 + denominator x gibbs * c)
+accepted_error x up gibbs m c e hx hc h =
+    rw (accepted_cutoff x up gibbs hx)
+      (fixed_error (numerator x up) (denominator x gibbs) m c e (2 ^ 62)
+        (bottom_positive x gibbs) hc omega h)
+
+-- The uphill/downhill residual is below one draw for either rule.
+pub accepted_pair : (x : ℕ) (gibbs : Bool) → x ≤ 2 ^ 64
+    → StrictWithin (accepted (cutoff x true gibbs) * 2 ^ 64)
+        (accepted (cutoff x false gibbs) * x) (2 ^ 64)
+accepted_pair x gibbs hx =
+    rw (accepted_cutoff x true gibbs hx, accepted_cutoff x false gibbs hx)
+      (paired_error x (2 ^ 64) (denominator x gibbs) (2 ^ 62)
+        hx omega (bottom_positive x gibbs) omega)
 
 abbrev pub thresholds : ℕ → Bool → List ℤ
 thresholds q g =
@@ -119,11 +176,18 @@ thresholds q g =
     ∷ cutoff d false g
     ∷ []
 
+-- For q = 1 and |gain| = 4, Metropolis rounds the positive uphill
+-- probability 1/2^64 to zero. The reverse move accepts every draw.
+pub rounded_pair :
+    (accepted (get_or (thresholds 1 false) 0 (pos 1)) ≡ 0)
+    × (accepted (get_or (thresholds 1 false) 8 (pos 0)) ≡ 2 ^ 62)
+rounded_pair = (accepted_cutoff 1 true false omega, accepted_cutoff 1 false false omega)
+
 abbrev pub next_spin : List Bool → List ℤ → List ℤ → ℤ → List ℤ → ℕ → ℕ → ℕ → Bool
 next_spin s r d draw row w n i =
     let gain = neg_ℤ (at s i) *ℤ field s r d w n i in
     let threshold = get_or row (positive_part (pos 4 +ℤ gain)) (pos 0) in
-    let old = get_or s i false in cond (ltb_ℤ draw threshold) (not old) old
+    let old = get_or s i false in cond (accepts draw threshold) (not old) old
 
 abbrev pub prefix : List Bool → List ℤ → List ℤ → List ℕ → List ℤ → ℕ → ℕ → ℕ → List Bool × List ℕ
 prefix s r d rng row w n zero = (s, rng)

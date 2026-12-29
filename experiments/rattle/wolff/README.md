@@ -111,7 +111,8 @@ modal run experiments/rattle/modal_pilot.py --mode wolff --out tmp/rattle-pilot/
 The checked executable exercises a six-site component crossing both seams
 and a deliberately rejected site draw. The launcher mutates a disposable
 copy one line at a time and requires failures at specific obligations.
-For iteration in the pinned compiler tree, use
+For iteration in the pinned compiler tree, place the [pinned traversal library](../driver.py)
+in `pilot/traversal/` alongside `pilot/wolff/`. CI and Modal stage it automatically. Use
 `bazel run //pilot/wolff:wolff.dev -- --only grow`. Finish with the full
 `bazel build //pilot/wolff:wolff` and run the executable.
 

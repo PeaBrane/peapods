@@ -1,5 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget, inl, inr
 mod proofs ⦃this_target : ThisTarget⦄ where
+from Traversal.Marks use marked_le as count_le, mark_one as count_set, free_slot as count_free, no_marks as zero_count
+from Traversal.Worklist use add_index, empty_index
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌/◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 use Probability.Finite as Finite
 use Rattle.cmr.crate.needs as needs
@@ -35,24 +37,6 @@ pub mod PaintTape
 pub mod Realize
 pub mod Trace
 pub mod Volume
-
-pub count_le : (m : List ℕ) (n : ℕ) → count m n ≤ n
-count_le m zero = omega
-count_le m (suc n) = grind (count_le m n)
-
-pub count_free : (m : List ℕ) (n i : ℕ) → i < n → get_or m i 0 ≡ 0 → count m n < n
-count_free m zero i hi hz = omega
-count_free m (suc n) i hi hz =
-    let prev : i < n → count m n < n = λ p. count_free m n i p hz in grind (count_le m n)
-
-pub count_set : (m : List ℕ) (n i v : ℕ)
-    → i < length m
-    → get_or m i 0 ≡ 0
-    → 0 < v
-    → count (set m i v) n ≡ count m n + cond (ltb i n) 1 0
-count_set m zero i v ok empty posv = grind_qf
-count_set m (suc n) i v ok empty posv =
-    let ih = count_set m n i v ok empty posv in grind (get_or-set_same, get_or-set-ne)
 
 pub skip_add : (g : List ℕ) (a b : ℕ) → skip (skip g a) b ≡ skip g (a + b)
 skip_add g a zero = rw (add-zero a) refl
@@ -205,19 +189,6 @@ cmr-returns-clause-flux k p r hp hr bp br relation es ok =
       bp br relation ok flip
 
 -- Queue insertion and scan preservation from ../wolff/proofs/Lib.antt.
-pub add_index : (m q : List ℕ) (n t j : ℕ)
-    → length m ≡ n
-    → length q ≡ n
-    → indexed m q n t
-    → j < n
-    → get_or m j 0 ≡ 0
-    → indexed (set m j (t + 1)) (set q t j) n (t + 1)
-add_index m q n t j lm lq before ok free =
-    let space : t < n = grind (count_free m n j ok free) in
-    (grind (count_set m n j (t + 1) omega free omega),
-      λ k hk. grind (before.1 k, get_or-set_same, get_or-set-ne),
-      λ i hi h. grind (before.2 i hi, get_or-set_same, get_or-set-ne))
-
 pub push_sound : (a : List Bool) (w n seed : ℕ) (m : List ℕ) (i d t : ℕ)
     → sound a w n seed m
     → i < n
@@ -229,10 +200,6 @@ push_sound a w n seed m i d t prior hi parent hd edge p reach j hj found =
     let ip = prior p reach i hi parent in
     let jp = reach.1 i d hi hd ip edge in grind (get_or-set-ne, prior p reach j hj)
 
-pub zero_count : (m : List ℕ) (n : ℕ) → ((i : ℕ) → i < n → get_or m i 0 ≡ 0) → count m n ≡ 0
-zero_count m zero f = refl
-zero_count m (suc n) f = let ih = zero_count m n λ i p. f i omega in grind (f n omega)
-
 pub clear-returns-clause-none {𝓁} : needs.clear-returns-clause-none-goal {𝓁}
 clear-returns-clause-none k = zero_count _ _ λ j h. grind (k.loop-i.invariant.2 j)
 
@@ -241,7 +208,7 @@ grow-loop-c-init k =
     let m = k.borrow-clear.new in
     let a = k.args in
     let empty = k.clear.ensures.empty in
-    let start : indexed m a.q.old a.n 0 = (grind_qf, λ j h. omega, λ i hi p. grind (empty i)) in
+    let start = empty_index m a.q.old a.n (λ i hi. empty i omega) in
     (omega, omega, omega, refl, refl, grind get_or-set_same,
       add_index m a.q.old a.n 0 a.seed grind_qf k.requires.capacity start k.requires.root
         (empty a.seed omega),

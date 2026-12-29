@@ -78,7 +78,8 @@ step specializes that identity to equilibrium.
 The [logic target](BUILD.bazel) imports the separate
 [AnTT Probability library](https://github.com/PeaBrane/antt-probability/tree/v0.1.0).
 CI and Modal fetch the [same pinned commit](../driver.py) into
-`pilot/probability`. The native modules use natural numbers and require
+`pilot/probability`. They also stage [AnTT Traversal](https://github.com/PeaBrane/antt-traversal/tree/v0.1.0)
+in `pilot/traversal` for the queue ranks and spare-capacity proof. The native modules use natural numbers and require
 no Mathlib checkout or classical axioms from the optional adapter.
 
 | Reusable proof | Specialization in the cycle |

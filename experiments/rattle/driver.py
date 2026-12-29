@@ -12,16 +12,37 @@ import time
 from pathlib import Path
 
 PROBABILITY = "edd1553c5fbb3a84bcd29966bc3c0fd760399da8"
+NUMERICS = "839d94f8278a719d8530728d326f4c45b42e13bd"
+TRAVERSAL = "27b5dc5fb00d5b41f72793785026336085cb6169"
+
+LIBRARIES = {
+    "contracts": {},
+    "sweep": {"probability": PROBABILITY, "numerics": NUMERICS},
+    "wolff": {"traversal": TRAVERSAL},
+    "cmr": {"probability": PROBABILITY, "traversal": TRAVERSAL},
+}
 
 
-def fetch_probability():
-    dep = Path("pilot/probability")
-    url = "https://github.com/PeaBrane/antt-probability.git"
-    subprocess.run(["git", "init", "-q", dep], check=True)
-    git = ["git", "-C", dep]
-    subprocess.run([*git, "fetch", "--depth=1", url, PROBABILITY], check=True)
-    subprocess.run([*git, "checkout", "-q", "--detach", PROBABILITY], check=True)
-    print("Probability", PROBABILITY, flush=True)
+def fetch_libraries(*programs):
+    revisions = {
+        name: revision
+        for program in programs
+        for name, revision in LIBRARIES[program].items()
+    }
+    for name, revision in revisions.items():
+        if not re.fullmatch(r"[0-9a-f]{40}", revision):
+            raise ValueError(f"Expected a full commit ID for antt-{name}")
+        dep = Path("pilot") / name
+        dep.mkdir()
+        url = f"https://github.com/PeaBrane/antt-{name}.git"
+        git = ["git", "-C", dep]
+        subprocess.run([*git, "init", "-q"], check=True)
+        subprocess.run(
+            [*git, "fetch", "--depth=1", "--no-tags", url, revision], check=True
+        )
+        subprocess.run([*git, "checkout", "-q", "--detach", revision], check=True)
+        print(f"antt-{name}", revision, flush=True)
+    return {f"{name}_revision": rev for name, rev in revisions.items()}
 
 
 def build(target, *, reject_at=None, proof_error=None):
@@ -248,13 +269,15 @@ def checked_program(package, name, controls, *, sources=None, proof_errors=None)
     target = f"//pilot/{package}:{name}"
     elapsed = build(target)
     binary = Path("bazel-bin/pilot") / package / name
-    if (
-        package == "cmr"
-        and binary.read_bytes() != binary.with_suffix(".verdict").read_bytes()
-    ):
-        raise RuntimeError("CMR executable differs from the checked verdict")
-    subprocess.run([binary], check=True, timeout=15)
-    digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+
+    def check_binary():
+        data = binary.read_bytes()
+        if data != binary.with_suffix(".verdict").read_bytes():
+            raise RuntimeError(f"{package} executable differs from its verdict")
+        subprocess.run([binary], check=True, timeout=15)
+        return hashlib.sha256(data).hexdigest()
+
+    digest = check_binary()
     sources = sources or {}
     proof_errors = proof_errors or {}
     rejected = {}
@@ -270,6 +293,9 @@ def checked_program(package, name, controls, *, sources=None, proof_errors=None)
             rejected[case] = goal.strip()
         finally:
             src.write_text(source)
+    build(target)
+    if check_binary() != digest:
+        raise RuntimeError(f"{package} executable changed after restoring the sources")
     return {"build_s": elapsed, "sha256": digest, "rejected": rejected}
 
 
@@ -447,15 +473,15 @@ def main(mode):
             raise RuntimeError("cat round trip failed")
         print("cat proof and binary round trip passed")
         return {"sample_s": elapsed}
-    if mode == "contracts":
-        return contracts()
-    if mode == "sweep":
-        return checked_sweep()
-    if mode == "wolff":
-        return checked_wolff()
-    if mode == "cmr":
-        fetch_probability()
-        return {"probability_revision": PROBABILITY, **checked_cmr()}
+    checks = {
+        "contracts": contracts,
+        "sweep": checked_sweep,
+        "wolff": checked_wolff,
+        "cmr": checked_cmr,
+    }
+    if mode in checks:
+        revisions = fetch_libraries(mode)
+        return {**revisions, **checks[mode]()}
     return compare(mode)
 
 

@@ -3,7 +3,10 @@ load("//bazel:rules.bzl", "rattle_binary")
 
 rattle_logic(
     name = "cmr_logic",
-    libraries = {"//pilot/probability:probability": "Probability"},
+    libraries = {
+        "//pilot/probability:probability": "Probability",
+        "//pilot/traversal:traversal": "Traversal",
+    },
 )
 
 rattle_binary(

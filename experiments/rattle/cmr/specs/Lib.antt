@@ -1,3 +1,5 @@
+pub from Traversal.Marks use marked as count
+pub from Traversal.Worklist use indexed
 from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 use Probability.Metropolis as Metropolis
 from RattleIntegers.Integer use ltb_ℤ, negative_part, pos, positive_part, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌
@@ -20,10 +22,6 @@ slot w n i d = 2 * cond (eqb (d % 2) 0) i (dest w n i d) + d / 2
 
 abbrev pub marked : List ℕ → ℕ → Type 0
 marked m i = 0 < get_or m i 0
-
-abbrev pub count : List ℕ → ℕ → ℕ
-count m zero = 0
-count m (suc i) = count m i + cond (eqb (get_or m i 0) 0) 0 1
 
 abbrev pub bump : ℕ → ℕ
 bump x = (x + 11400714819323198485) % 2 ^ 64
@@ -277,13 +275,6 @@ swap_slots a b bonds tape w n cold left right =
     cond (swap_accept a b bonds tape w n cold) (right, left) (left, right)
 
 -- The traversal and queue predicates follow ../wolff.
--- The queue is a bijection from [0,t) to the marked sites. Rank 0 means absent.
-abbrev pub indexed : List ℕ → List ℕ → ℕ → ℕ → Type 0
-indexed m q n t =
-    (count m n ≡ t)
-    × ((k : ℕ) → k < t → (get_or q k 0 < n) × (get_or m (get_or q k 0) 0 ≡ k + 1))
-    × ((i : ℕ) → i < n → marked m i → (get_or m i 0 ≤ t) × (get_or q (get_or m i 0 - 1) 0 ≡ i))
-
 -- Membership in every closed set that contains the seed characterizes reachability.
 abbrev pub qclosed : List Bool → ℕ → ℕ → ℕ → (ℕ → Bool) → Type 0
 qclosed a w n seed p =

@@ -133,7 +133,9 @@ the run.
 For interactive work, keep the same Linux container and Bazel server alive.
 The quickest feedback came from focusing a trial on the changed function.
 In the pinned upstream `rattle/` directory, with this
-package at `pilot/sweep/`, the [upstream guide](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/GUIDE.md#setting-up-a-crate)
+package at `pilot/sweep/`, place the [pinned dependencies](../driver.py) in
+`pilot/numerics/` and `pilot/probability/`. CI and Modal do this automatically.
+The [upstream guide](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/GUIDE.md#setting-up-a-crate)
 also documents a narrower development command. Finish with the full build.
 
 ```sh
