@@ -3,8 +3,9 @@
 The [replica benchmark](upstream/README.md) runs the upstream
 `rattle-parallel` and `rattle-rand` libraries against Rayon and Peapods.
 That timing target has proofs disabled. The checked programs import
-[AnTT Probability v0.1.0](https://github.com/PeaBrane/antt-probability/releases/tag/v0.1.0)
-for the sweep's uniform draws and [CMR equilibrium proof](cmr/README.md),
+[AnTT Probability](https://github.com/PeaBrane/antt-probability/tree/88b202573ac1165be0f84107c5c69de422e650f0)
+for the sweep's uniform draws, [replica schedules](sweep/README.md#interleaving-two-seeded-systems)
+and [CMR equilibrium proof](cmr/README.md),
 [AnTT Numerics](https://github.com/PeaBrane/antt-numerics) for sweep
 rounding bounds and [AnTT Traversal](https://github.com/PeaBrane/antt-traversal)
 for mark counts and queue capacity in Wolff and CMR.
@@ -251,6 +252,14 @@ The final spins are written into the input buffer.
   by strictly less than ε + 2⁻⁶². This assumes an input error bound.
   It gives no accuracy guarantee for Rust's `exp` or the native table
   that `simulate` can consume.
+* On the same 62-bit word, how often can two rules disagree?
+  The `coupling` clause of [`cutoff`](sweep/src/main.rt) counts exactly
+  |k − t| such words, where k is the expected accepted count for the
+  selected rule and t is any reference count between 0 and 2⁶² inclusive.
+  The proof connects the signed machine comparison to
+  [`threshold_gap`](https://github.com/PeaBrane/antt-probability/blob/88b202573ac1165be0f84107c5c69de422e650f0/src/Coupling.antt)
+  on natural numbers. Dividing by 2⁶² gives the disagreement probability
+  for one uniform word. Two trajectories can diverge after that decision.
 * For weight x/2⁶⁴ in [0, 1], `accepted_pair` proves
   |p(uphill) − (x/2⁶⁴) p(downhill)| < 2⁻⁶² for the two acceptance
   fractions. This allows a nonzero residual. At q = 1 and gain magnitude

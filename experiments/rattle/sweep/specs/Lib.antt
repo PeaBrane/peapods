@@ -1,17 +1,20 @@
 from Numerics.Error use StrictWithin, Within
 from Numerics.Rounding use fixed, fixed_error, fixed_le, paired_error
 from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Probability.Coupling use gap, threshold_gap
 from Probability.Distribution use count, uniform as uniform_words
 from Probability.Rand use threshold_exact
+from Probability.Schedule use Policy, interleave, pathwise, private_step
 from Rattle.periodic.types use Site
 from RattleIntegers.Integer use ltb_ℤ, neg_ℤ, negative_part, pos, positive_part, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌
 from native.Bool use eqb, ltb
-from native.List use get_elem?, get_or, set
+from native.Decide use repeat, repeat-suc, repeat-zero
+from native.List use get_elem?, get_or, length, set
 from native.Nat use add-zero
-from std.Bool use Bool, cond, false, not, true
+from std.Bool use Bool, cond, false, not, true, xor
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use some
-from std.Path use refl, ◌≡◌, ◌∙◌
+from std.Path use ap, refl, sym, ◌≡◌, ◌∙◌
 
 abbrev pub spin : Bool → ℤ
 spin b = cond b (pos 1) (pos 0 -ℤ pos 1)
@@ -138,6 +141,32 @@ accepted_cutoff x up gibbs hx =
     signed_count (positive_part (cutoff x up gibbs)) (2 ^ 62) omega
       (fixed_le (numerator x up) (denominator x gibbs) (2 ^ 62) (bottom_positive x gibbs) grind_qf)
 
+-- Reuse the same word in the signed machine test and the reference test.
+unfoldable pub changes : ℤ → ℕ → ℕ
+changes k t = count (uniform_words (2 ^ 62) omega) (λ i. xor (accepts (pos i) k) (ltb i t))
+
+unfoldable pub Coupled : ℤ → ℤ → Type 0
+Coupled k expected = (t : ℕ) → t ≤ 2 ^ 62 → changes k t ≡ gap (accepted expected) t
+
+signed_gap : (d k t : ℕ) (hd : 0 < d) → k ≤ d → t ≤ d
+    → count (uniform_words d hd) (λ i. xor (accepts (pos i) (pos k)) (ltb i t)) ≡ gap k t
+signed_gap d k t hd hk ht =
+    (uniform_words d hd).linear.0
+      (λ i. cond (xor (accepts (pos i) (pos k)) (ltb i t)) 1 0)
+      (λ i. cond (xor (ltb i k) (ltb i t)) 1 0)
+      (λ i. rw (add-zero i, add-zero k) refl)
+    ∙ threshold_gap d k t hd hk ht
+
+pub coupled_cutoff : (x : ℕ) (up gibbs : Bool) → x ≤ 2 ^ 64
+    → Coupled (cutoff x up gibbs) (cutoff x up gibbs)
+unfolding Coupled changes
+coupled_cutoff x up gibbs hx t ht =
+    let k = positive_part (cutoff x up gibbs) in
+    signed_gap (2 ^ 62) k t omega
+      (fixed_le (numerator x up) (denominator x gibbs) (2 ^ 62)
+        (bottom_positive x gibbs) grind_qf) ht
+    ∙ ap (λ z. gap z t) (sym (accepted_cutoff x up gibbs hx))
+
 -- For n/b within e/(b*c) of the reference m/c, the accepted fraction
 -- differs from m/c by strictly less than e/(b*c) + 1/2^62.
 pub accepted_error : (x : ℕ) (up gibbs : Bool) (m c e : ℕ)
@@ -232,6 +261,37 @@ abbrev pub launched :
 launched s r d root system random q gibbs w n sweeps =
     let z = initial s root system random n in
     repeat_sweep z.0 r d z.1 (thresholds q gibbs) w n sweeps
+
+-- Each replica owns its spins and stream. One dispatch runs one complete sweep.
+abbrev pub Replica : Type 0
+Replica = List Bool × List ℕ
+
+abbrev pub sweep_step : List ℤ → List ℤ → List ℤ → ℕ → ℕ → Replica → Replica
+sweep_step r d row w n p = prefix p.0 r d p.1 row w n n
+
+repeat_match : (r d row : List ℤ) (w n : ℕ) (p : Replica) (k : ℕ)
+    → repeat (sweep_step r d row w n) k p ≡ repeat_sweep p.0 r d p.1 row w n k
+repeat_match r d row w n p zero = repeat-zero (sweep_step r d row w n) p
+repeat_match r d row w n p (suc k) =
+    repeat-suc (sweep_step r d row w n) k p
+    ∙ ap (sweep_step r d row w n) (repeat_match r d row w n p k)
+
+-- Same observations as the trajectory and stream clauses of two seeded calls.
+pub interleaved_launches : (policy : Policy Replica Replica) (ticks : List ℕ)
+    (s t : List Bool) (r d : List ℤ) (root i j : ℕ) (random : Bool)
+    (q : ℕ) (gibbs : Bool) (w n a b : ℕ) → length ticks ≡ a + b
+    → interleave policy (private_step (sweep_step r d (thresholds q gibbs) w n))
+        (private_step (sweep_step r d (thresholds q gibbs) w n)) ticks a b
+        (initial s root i random n) (initial t root j random n)
+      ≡ (launched s r d root i random q gibbs w n a, launched t r d root j random q gibbs w n b)
+interleaved_launches policy ticks s t r d root i j random q gibbs w n a b h =
+    let row = thresholds q gibbs in
+    let f = sweep_step r d row w n in
+    let x = initial s root i random n in
+    let y = initial t root j random n in
+    pathwise policy f f ticks a b x y h
+    ∙ ap (λ u. (u, repeat f b y)) (repeat_match r d row w n x a)
+    ∙ ap (λ v. (repeat_sweep x.0 r d x.1 row w n a, v)) (repeat_match r d row w n y b)
 
 abbrev pub skip : List ℕ → ℕ → List ℕ
 skip rng zero = rng

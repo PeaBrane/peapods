@@ -6,7 +6,7 @@ from Rattle.core.specs.Lemmas.Numbers.Integers.Ring use *ℤ-+ℤ, +ℤ_assoc, +
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, at_set_same
 use Rattle.periodic.crate.needs as needs
 from Rattle.periodic.specs use
-    advance, at, axis, east, edge, energy, field, initial, launched, mag, north, pair, part, prefix,
+    advance, at, axis, coupled_cutoff, east, edge, energy, field, initial, launched, mag, north, pair, part, prefix,
     proposal, repeat_sweep, run, seeded, skip, south, spin, start, term, thresholds, west
 from RattleIntegers.Integer use neg_ℤ, pos, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌
 from RattleIntegers.Proofs.Integer use integers
@@ -18,6 +18,11 @@ from std.Bool use Bool, cond, false, true
 from std.List use List
 from std.Logic use ◌↔◌, ◌≢◌, ◌⊎◌
 from std.Path use ap, refl, ◌≡◌
+
+pub cutoff-returns-clause-coupling {𝓁} : needs.cutoff-returns-clause-coupling-goal {𝓁}
+cutoff-returns-clause-coupling known =
+    let a = known.args in
+    grind (integers, coupled_cutoff a.weight a.uphill a.gibbs known.requires.weight_bound)
 
 pub mag_next : (s : List Bool) (n : ℕ) → mag s (n + 1) ≡ mag s n +ℤ at s n
 mag_next s n = rw (show_step n) refl

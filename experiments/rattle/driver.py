@@ -11,7 +11,7 @@ import tempfile
 import time
 from pathlib import Path
 
-PROBABILITY = "edd1553c5fbb3a84bcd29966bc3c0fd760399da8"
+PROBABILITY = "88b202573ac1165be0f84107c5c69de422e650f0"
 NUMERICS = "839d94f8278a719d8530728d326f4c45b42e13bd"
 TRAVERSAL = "27b5dc5fb00d5b41f72793785026336085cb6169"
 
@@ -146,8 +146,27 @@ def checked_sweep():
             "one",
             "result ≡ specs.cutoff weight uphill gibbs",
         ),
+        "aliased_replica": (
+            "(initial t root j random n)",
+            "(initial t root i random n)",
+            "pathwise policy f f ticks",
+        ),
+        "wrong_reference_rule": (
+            "specs.Coupled result (specs.cutoff weight uphill gibbs)",
+            "specs.Coupled result (specs.cutoff weight uphill false)",
+            "coupled_cutoff a.weight a.uphill a.gibbs",
+        ),
     }
-    return checked_program("sweep", "periodic", controls)
+    return checked_program(
+        "sweep",
+        "periodic",
+        controls,
+        sources={"aliased_replica": "specs/Lib.antt"},
+        proof_errors={
+            "aliased_replica": ("specs/Lib.antt", "two types first differ"),
+            "wrong_reference_rule": ("proofs/Lib.antt", "grind"),
+        },
+    )
 
 
 def checked_wolff():

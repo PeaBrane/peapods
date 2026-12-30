@@ -235,6 +235,7 @@ fn draw(rng: &mut [u64; 4]) -> i64
 fn cutoff(weight: u128, uphill: bool, gibbs: bool) -> i64
     requires weight_bound { weight ≤ 2 ^ 64 }
     ensures exact { result ≡ specs.cutoff weight uphill gibbs }
+    ensures coupling { specs.Coupled result (specs.cutoff weight uphill gibbs) }
     ensures bounds { (pos 0 ≤ℤ result) × (result ≤ℤ pos 4611686018427387904) }
 {
     let one = 1u128 << 64;

@@ -76,7 +76,7 @@ including correlated replicas, and every output score. Only the final
 step specializes that identity to equilibrium.
 
 The [logic target](BUILD.bazel) imports the separate
-[AnTT Probability library](https://github.com/PeaBrane/antt-probability/tree/v0.1.0).
+[AnTT Probability library](https://github.com/PeaBrane/antt-probability/tree/88b202573ac1165be0f84107c5c69de422e650f0).
 CI and Modal fetch the [same pinned commit](../driver.py) into
 `pilot/probability`. They also stage [AnTT Traversal](https://github.com/PeaBrane/antt-traversal/tree/v0.1.0)
 in `pilot/traversal` for the queue ranks and spare-capacity proof. The native modules use natural numbers and require
@@ -84,10 +84,10 @@ no Mathlib checkout or classical axioms from the optional adapter.
 
 | Reusable proof | Specialization in the cycle |
 |---|---|
-| [`Finite.Space`](https://github.com/PeaBrane/antt-probability/blob/v0.1.0/src/Finite.antt) packages the laws for summing over valid states. | [`pair_space`](proofs/Fubini.antt) supplies them for two spin arrays. |
-| [`Uniform`](https://github.com/PeaBrane/antt-probability/blob/v0.1.0/src/Uniform.antt) counts bounded words and tapes. | [`Matrix.local_law`](proofs/Matrix.antt) turns the site arrays into ordered visits. [`Volume.input_total`](proofs/Volume.antt) counts the full block. |
-| [`Metropolis`](https://github.com/PeaBrane/antt-probability/blob/v0.1.0/src/Metropolis.antt) proves detailed balance for bounded site moves and replica swaps. | [`Kernels`](proofs/Kernels.antt) supplies the lattice energy changes and involutions. |
-| [`Markov`](https://github.com/PeaBrane/antt-probability/blob/v0.1.0/src/Markov.antt) composes stationary steps. | [`Ensemble`](proofs/Ensemble.antt) and [`Ladder`](proofs/Ladder.antt) apply these laws to the ordered schedule. |
+| [`Finite.Space`](https://github.com/PeaBrane/antt-probability/blob/88b202573ac1165be0f84107c5c69de422e650f0/src/Finite.antt) packages the laws for summing over valid states. | [`pair_space`](proofs/Fubini.antt) supplies them for two spin arrays. |
+| [`Uniform`](https://github.com/PeaBrane/antt-probability/blob/88b202573ac1165be0f84107c5c69de422e650f0/src/Uniform.antt) counts bounded words and tapes. | [`Matrix.local_law`](proofs/Matrix.antt) turns the site arrays into ordered visits. [`Volume.input_total`](proofs/Volume.antt) counts the full block. |
+| [`Metropolis`](https://github.com/PeaBrane/antt-probability/blob/88b202573ac1165be0f84107c5c69de422e650f0/src/Metropolis.antt) proves detailed balance for bounded site moves and replica swaps. | [`Kernels`](proofs/Kernels.antt) supplies the lattice energy changes and involutions. |
+| [`Markov`](https://github.com/PeaBrane/antt-probability/blob/88b202573ac1165be0f84107c5c69de422e650f0/src/Markov.antt) composes stationary steps. | [`Ensemble`](proofs/Ensemble.antt) and [`Ladder`](proofs/Ladder.antt) apply these laws to the ordered schedule. |
 | `Finite.sampling` turns single-destination counts into an identity for all scores. | [`sample_pair`](proofs/Operational.antt) applies it to sites, clusters and swaps using the [elementary counts](proofs/Execution.antt). |
 | `Finite.parallel_dual` combines independent calls and `Finite.compose` sequences them. | [`block_dual`](proofs/Operational.antt) combines two rows, regroups them into columns for the swaps and restores row order. [`Hosting`](proofs/Hosting.antt) feeds each result into the next block. |
 
@@ -176,7 +176,7 @@ draw assignments producing those colours is unchanged. Compatibility means
 every occupied edge stays on one side of the grey boundary and every blue
 edge also stays on one side of the blue boundary.
 
-Two issues remain for the seeded path. [Deferred decisions](https://github.com/PeaBrane/antt-probability/blob/v0.1.0/src/Decisions.antt)
+Two issues remain for the seeded path. [Deferred decisions](https://github.com/PeaBrane/antt-probability/blob/88b202573ac1165be0f84107c5c69de422e650f0/src/Decisions.antt)
 allows adaptive draws when every query removes a fresh coordinate. Applying
 that result to this DFS still requires proving freshness for its physical
 edges. The floating-point cutoffs can also miss the identity. For example, at

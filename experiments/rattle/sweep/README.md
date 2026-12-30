@@ -56,6 +56,22 @@ that even guaranteed moves advance the stream. The theorem states equality
 of states. It makes no claim that a particular state uniquely identifies
 the number of calls.
 
+## Interleaving two seeded systems
+
+[`interleaved_launches`](specs/Lib.antt) schedules two systems for a and b
+whole sweeps on the same bond geometry. Each has its own spin buffer and
+generator state. For any policy choosing a system with remaining work,
+a + b dispatches give exactly the two `launched` results, including both
+final generator states. The `trajectory` and `stream` clauses of
+[`seeded`](src/main.rt) describe those same observations.
+
+The proof identifies one complete sweep with one local state transition
+and then uses [`pathwise`](https://github.com/PeaBrane/antt-probability/blob/88b202573ac1165be0f84107c5c69de422e650f0/src/Schedule.antt).
+The seeds may coincide. The theorem neither assumes random seeds nor
+justifies sharing a generator, exchanging spins, or interleaving updates
+inside one lattice. It concerns the checked recurrence. A parallel runtime
+would still have to establish isolation and correct dispatch.
+
 ## What took proof work
 
 1. **Ask for the whole result first.** The initial version compared two
